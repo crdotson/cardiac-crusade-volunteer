@@ -270,7 +270,7 @@ mainRouter.post('/api/login', async (req, res) => {
                 await pool.query('UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = $1', [user.id]);
                 const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, JWT_SECRET, { expiresIn: '24h' });
                 res.cookie('token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production' });
-                res.json({ success: true, user: { id: user.id, email: user.email, role: user.role, hasPassword: Boolean(user.password_hash) } });
+                res.json({ success: true, user: { id: user.id, email: user.email, name: user.name, role: user.role, hasPassword: Boolean(user.password_hash) } });
             } else {
                 res.status(401).json({ success: false, message: 'Invalid credentials' });
             }
@@ -291,7 +291,7 @@ mainRouter.post('/api/logout', (req, res) => {
 mainRouter.get('/api/me', authenticateToken, async (req, res) => {
     try {
         const result = await pool.query(
-            'SELECT id, email, role, (password_hash IS NOT NULL) AS "hasPassword" FROM users WHERE id = $1',
+            'SELECT id, email, name, role, (password_hash IS NOT NULL) AS "hasPassword" FROM users WHERE id = $1',
             [req.user.id]
         );
         if (result.rows.length === 0) {

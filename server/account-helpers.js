@@ -16,6 +16,15 @@ export function normalizeAndValidateEmail(email) {
     return trimmedEmail;
 }
 
+export function normalizeAndValidateName(name) {
+    if (!name || typeof name !== 'string' || !name.trim()) {
+        const err = new Error('Full name is required');
+        err.status = 400;
+        throw err;
+    }
+    return name.trim();
+}
+
 export async function updateUserEmail({ pool, userId, newEmail, currentPassword, requirePassword = true }) {
     const normalizedNewEmail = normalizeAndValidateEmail(newEmail);
 
@@ -79,5 +88,56 @@ export async function updateUserEmail({ pool, userId, newEmail, currentPassword,
             hasPassword: Boolean(user.password_hash),
         },
         previousEmail,
+    };
+}
+
+export async function updateUserName({ pool, userId, newName, currentPassword, requirePassword = true }) {
+    const normalizedNewName = normalizeAndValidateName(newName);
+
+    const userRes = await pool.query(
+        'SELECT id, name, password_hash, role FROM users WHERE id = $1',
+        [userId]
+    );
+    if (userRes.rows.length === 0) {
+        const err = new Error('User not found');
+        err.status = 404;
+        throw err;
+    }
+
+    const user = userRes.rows[0];
+
+    if (requirePassword && user.password_hash) {
+        if (!currentPassword || typeof currentPassword !== 'string') {
+            const err = new Error('Current password is required');
+            err.status = 401;
+            throw err;
+        }
+        const match = await bcrypt.compare(currentPassword, user.password_hash);
+        if (!match) {
+            const err = new Error('Incorrect current password');
+            err.status = 401;
+            throw err;
+        }
+    }
+
+    if (normalizedNewName === (user.name || '')) {
+        const err = new Error('New name must be different from your current name');
+        err.status = 400;
+        throw err;
+    }
+
+    const updateRes = await pool.query(
+        'UPDATE users SET name = $1 WHERE id = $2 RETURNING id, name, role',
+        [normalizedNewName, userId]
+    );
+    const updatedUser = updateRes.rows[0];
+
+    return {
+        user: {
+            id: updatedUser.id,
+            name: updatedUser.name,
+            role: updatedUser.role,
+            hasPassword: Boolean(user.password_hash),
+        },
     };
 }
