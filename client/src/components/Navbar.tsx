@@ -15,9 +15,17 @@ const Navbar: React.FC = () => {
 
   const isActive = (path: string) => location.pathname === path ? 'active' : '';
 
+  const getTimeBasedGreeting = (): string => {
+    const hour = new Date().getHours();
+    if (hour < 12) return 'Good Morning';
+    if (hour < 18) return 'Good Afternoon';
+    return 'Good Evening';
+  };
+
   if (!user) return null;
 
   const canViewUsers = ['Application Administrator', 'City Coordinator', 'Volunteer leader'].includes(user.role);
+  const displayName = user.name ? user.name.split(' ')[0] : user.email.split('@')[0];
 
   return (
     <nav className="nav-bar">
@@ -57,7 +65,11 @@ const Navbar: React.FC = () => {
         <li>
           <Link to="/reporting" className={isActive('/reporting')}>Reporting</Link>
         </li>
-        <li id="navbar-actions" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.5rem' }}></li>
+        <li id="navbar-actions" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <span style={{ fontSize: '0.95rem', color: 'var(--gray)', whiteSpace: 'nowrap', marginRight: '1rem' }}>
+            {getTimeBasedGreeting()}, {displayName}
+          </span>
+        </li>
       </ul>
     </nav>
   );

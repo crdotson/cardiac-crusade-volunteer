@@ -57,9 +57,20 @@ The recommended way to deploy the application locally for testing after making c
 After logging in for the first time:
 1. Navigate to the **Settings** page.
 2. Select **Edit Admin Settings**, provide your **Google Places API Key**, and set the **Default Map Center** as latitude and longitude (e.g., `38.0406, -84.5037`).
-3. Select **Save Admin Settings**, or **Cancel** to discard changes. Login screen content is edited and saved separately in its own section. **Cancel Login Content** restores the last saved content; uploaded images remain stored even if they are removed from the draft.
+3. Select **Save Admin Settings**, or **Cancel** to discard changes. Login screen content is edited and saved separately in its own section. 
+4. Select **Login Screen Rich Content & Pictures**, or **Cancel Login Content** restores the last saved content; uploaded images remain stored even if they are removed from the draft.
 
-Email and password changes have separate edit actions under Security; passkeys can be registered or deleted there. On narrower screens, Security appears above Admin Controls.
+**NOTE:** On narrower screens, Admin Controls appear below Security.
+
+## Settings (Cog-Icon)
+### Security (All Users)
+* Edit Email and/or Name (requires current-password if your account has a password)
+* Change Password
+* Passkeys (can be registered or deleted) 
+### Admin Controls (Admin Only)
+* System / Server configuration, see quick-start
+### Login Screen Rich Content & Pictures (Admin Only)
+* Rich Editor for Login / Welcome screen
 
 ## Testing
 ### Setings Page

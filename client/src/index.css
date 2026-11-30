@@ -348,6 +348,11 @@ th {
     font-size: 0.9rem;
   }
 
+  #navbar-actions > span {
+    display: none;
+  }
+
+
   .container {
     padding: 0.75rem 0.5rem;
   }
