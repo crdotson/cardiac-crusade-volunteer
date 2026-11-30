@@ -95,10 +95,67 @@ input, select {
   color: var(--primary-color);
 }
 
+.nav-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.nav-brand {
+  flex-shrink: 0;
+}
+
 .nav-user-controls {
   display: flex;
   align-items: center;
   gap: 1rem;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.nav-user-controls .user-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-user-controls .user-role,
+.nav-user-controls .settings-link,
+.nav-user-controls .logout-button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 550px);
+  gap: 2rem;
+}
+
+.settings-grid-admin {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.settings-fields {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.login-content-save:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+  .settings-grid-admin {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .nav-links {
@@ -150,7 +207,7 @@ input, select {
 .status-pending { background-color: var(--gray); }
 .status-aed-located-and-mapped---done { background-color: #28a745; }
 .status-no-access { background-color: var(--primary-color); }
-.status-business-closed-/-does-not-exist { background-color: #333; }
+.status-business-closed-\/-does-not-exist { background-color: #333; }
 .status-in-progress---found-aed { background-color: #ff8c00; }
 .status-in-progress---no-aed-found { background-color: #ff8c00; }
 
