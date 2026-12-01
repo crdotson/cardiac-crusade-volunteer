@@ -160,7 +160,7 @@ const Settings: FC = () => {
         setIsEditingEmail(false);
         setIsEditingName(false);
       } catch (err: unknown) {
-        setError(axios.isAxiosError(err) ? err.response?.data?.message || 'Failed to verify passkey and update account' : 'Failed to verify passkey and update account');
+        setError(axios.isAxiosError(err) ? err.response?.data?.message || err.response?.data?.error || 'Failed to verify passkey and update account' : 'Failed to verify passkey and update account');
       } finally {
         setIsUpdatingProfile(false);
       }
