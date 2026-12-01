@@ -9,15 +9,14 @@ import jwt from 'jsonwebtoken';
 import cookieParser from 'cookie-parser';
 import nodemailer from 'nodemailer';
 import {
-    generateRegistrationOptions,
-    verifyRegistrationResponse,
     generateAuthenticationOptions,
     verifyAuthenticationResponse,
 } from '@simplewebauthn/server';
-import { isoUint8Array } from '@simplewebauthn/server/helpers';
 import 'dotenv/config';
 import { createSignupRouter } from './signup-routes.js';
 import { createAccountRouter } from './account-routes.js';
+import { createSecurityRouter } from './security-routes.js';
+import { createRecoveryRouter } from './recovery-routes.js';
 import { createFeedbackRouter } from './feedback-routes.js';
 import { normalizeAndValidateEmail } from './account-helpers.js';
 import { validateImageUpload } from './media-helpers.js';
@@ -99,6 +98,15 @@ async function initDB() {
           blocked_until TIMESTAMP
         );
       `);
+      await pool.query(`
+        ALTER TABLE otp_storage
+          ADD COLUMN IF NOT EXISTS issued_at TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS recovery_hash VARCHAR(64),
+          ADD COLUMN IF NOT EXISTS recovery_expires_at TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS recovery_user_id INTEGER,
+          ADD COLUMN IF NOT EXISTS recovery_challenge TEXT
+      `);
+      await pool.query('UPDATE otp_storage SET otp_hash = NULL WHERE issued_at IS NULL');
 
       await pool.query(`
         CREATE TABLE IF NOT EXISTS settings (
@@ -282,6 +290,8 @@ const currentChallenges = new Map();
 
 mainRouter.use(createSignupRouter({ pool, jwtSecret: JWT_SECRET, rpId: RP_ID, origin: ORIGIN }));
 mainRouter.use(createAccountRouter({ pool, jwtSecret: JWT_SECRET, authenticateToken, currentChallenges, rpId: RP_ID, origin: ORIGIN }));
+mainRouter.use(createSecurityRouter({ pool, authenticateToken, rpId: RP_ID, origin: ORIGIN }));
+mainRouter.use(createRecoveryRouter({ pool, rpId: RP_ID, origin: ORIGIN }));
 mainRouter.use(createFeedbackRouter({ pool, authenticateToken, authorizeRoles }));
 
 mainRouter.post('/api/login', async (req, res) => {
@@ -291,7 +301,7 @@ mainRouter.post('/api/login', async (req, res) => {
         if (result.rows.length > 0) {
             const user = result.rows[0];
             if (!user.password_hash) {
-                return res.status(401).json({ success: false, message: 'This account uses social or passkey login' });
+                return res.status(401).json({ success: false, message: 'Invalid credentials' });
             }
             const match = await bcrypt.compare(password, user.password_hash);
             if (match) {
@@ -333,84 +343,6 @@ mainRouter.get('/api/me', authenticateToken, async (req, res) => {
 });
 
 // --- FIDO2 (WebAuthn) ---
-
-mainRouter.post('/api/auth/fido2/register-options', async (req, res) => {
-    const { email } = req.body;
-    try {
-        const result = await pool.query('SELECT * FROM users WHERE LOWER(email) = LOWER($1)', [email]);
-        const user = result.rows[0];
-        
-        const options = await generateRegistrationOptions({
-            rpName: 'Cardiac Crusade',
-            rpID: RP_ID,
-            userID: user ? isoUint8Array.fromUTF8String(user.id.toString()) : isoUint8Array.fromUTF8String('new-user'),
-            userName: email,
-            attestationType: 'none',
-            authenticatorSelection: {
-                residentKey: 'preferred',
-                userVerification: 'preferred',
-            },
-        });
-
-        currentChallenges.set(email, options.challenge);
-        res.json(options);
-    } catch (err) {
-        console.error('Error in route:', req.path, err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-mainRouter.post('/api/auth/fido2/register-verify', async (req, res) => {
-    const { email, body, deviceName } = req.body;
-    const expectedChallenge = currentChallenges.get(email);
-
-    try {
-        const verification = await verifyRegistrationResponse({
-            response: body,
-            expectedChallenge,
-            expectedOrigin: ORIGIN,
-            expectedRPID: RP_ID,
-        });
-
-        if (verification.verified) {
-            const { registrationInfo } = verification;
-            const credentialID = registrationInfo?.credential?.id;
-            const credentialPublicKey = registrationInfo?.credential?.publicKey;
-            const counter = registrationInfo?.credential?.counter;
-
-            if (!credentialID || !credentialPublicKey) {
-                console.error('Missing credentialID or credentialPublicKey in registrationInfo', JSON.stringify(registrationInfo));
-                return res.status(400).json({ verified: false, message: 'Invalid registration info' });
-            }
-
-            const newCredential = {
-                credentialID: typeof credentialID === 'string' ? credentialID : Buffer.from(credentialID).toString('base64url'),
-                credentialPublicKey: Buffer.from(credentialPublicKey).toString('base64'),
-                counter,
-                transports: body.response.transports || registrationInfo?.credential?.transports || [],
-                createdAt: new Date().toISOString(),
-                deviceName: deviceName || body.authenticatorAttachment || 'Unknown Device',
-            };
-
-            const result = await pool.query('SELECT * FROM users WHERE LOWER(email) = LOWER($1)', [email]);
-            if (result.rows.length > 0) {
-                const user = result.rows[0];
-                const updatedCredentials = [...(user.fido2_credentials || []), newCredential];
-                await pool.query('UPDATE users SET fido2_credentials = $1 WHERE id = $2', [JSON.stringify(updatedCredentials), user.id]);
-            } else {
-                // If user doesn't exist, we might want to create one if registration is allowed
-                return res.status(400).json({ verified: false, message: 'User must exist to register passkey in this prototype' });
-            }
-
-            res.json({ verified: true });
-        } else {
-            res.status(400).json({ verified: false });
-        }
-    } catch (err) {
-        console.error('Error in route:', req.path, err);
-        res.status(500).json({ error: err.message });
-    }
-});
 
 mainRouter.post('/api/auth/fido2/login-options', async (req, res) => {
     const { email } = req.body;
@@ -479,10 +411,17 @@ mainRouter.post('/api/auth/fido2/login-verify', async (req, res) => {
 
         if (verification.verified) {
             // Update counter and last_login
-            const updatedCredentials = user.fido2_credentials.map(c => 
-                c.credentialID === body.id ? { ...c, counter: verification.authenticationInfo.newCounter } : c
+            const updated = await pool.query(
+                `UPDATE users SET fido2_credentials = (
+                    SELECT jsonb_agg(CASE WHEN credential->>'credentialID' = $2
+                        THEN jsonb_set(credential, '{counter}', to_jsonb($3::bigint)) ELSE credential END)
+                    FROM jsonb_array_elements(fido2_credentials) credential
+                 ), last_login = CURRENT_TIMESTAMP
+                 WHERE id = $1 AND fido2_credentials @> jsonb_build_array(jsonb_build_object('credentialID', $2::text))
+                 RETURNING id`,
+                [user.id, body.id, verification.authenticationInfo.newCounter]
             );
-            await pool.query('UPDATE users SET fido2_credentials = $1, last_login = CURRENT_TIMESTAMP WHERE id = $2', [JSON.stringify(updatedCredentials), user.id]);
+            if (!updated.rows.length) return res.status(401).json({ verified: false, message: 'Passkey no longer available' });
 
             const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, JWT_SECRET, { expiresIn: '24h' });
             res.cookie('token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production' });
@@ -511,121 +450,6 @@ mainRouter.get('/api/auth/fido2/credentials', authenticateToken, async (req, res
     } catch (err) {
         console.error('Error in route:', req.path, err);
         res.status(500).json({ error: err.message });
-    }
-});
-
-mainRouter.delete('/api/auth/fido2/credentials/:id', authenticateToken, async (req, res) => {
-    const credentialId = req.params.id;
-    try {
-        const result = await pool.query('SELECT fido2_credentials FROM users WHERE id = $1', [req.user.id]);
-        const credentials = result.rows[0].fido2_credentials || [];
-        const filtered = credentials.filter(c => c.credentialID !== credentialId);
-        
-        await pool.query('UPDATE users SET fido2_credentials = $1 WHERE id = $2', [JSON.stringify(filtered), req.user.id]);
-        res.json({ success: true });
-    } catch (err) {
-        console.error('Error in route:', req.path, err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// --- OTP Logic ---
-
-mainRouter.post('/api/auth/forgot-password', async (req, res) => {
-    const { email } = req.body;
-    try {
-        const userRes = await pool.query('SELECT * FROM users WHERE LOWER(email) = LOWER($1)', [email]);
-        if (userRes.rows.length === 0) {
-            return res.json({ success: true, message: 'If that email exists, an OTP has been sent.' });
-        }
-        
-        const user = userRes.rows[0];
-        if (user.social_ids && Object.keys(user.social_ids).length > 0) {
-            const providers = Object.keys(user.social_ids).join(', ');
-            return res.json({ success: true, isSocial: true, message: `This account is linked to social login: ${providers}. Please login using those methods.` });
-        }
-
-        // Brute force protection check
-        const otpRes = await pool.query('SELECT * FROM otp_storage WHERE email = $1', [email]);
-        if (otpRes.rows.length > 0) {
-            const otpData = otpRes.rows[0];
-            if (otpData.blocked_until && new Date(otpData.blocked_until) > new Date()) {
-                return res.status(429).json({ success: false, message: 'Too many attempts. Blocked for 5 minutes.' });
-            }
-        }
-
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
-        const otpHash = await bcrypt.hash(otp, 10);
-        const expiresAt = new Date(Date.now() + 10 * 60000); // 10 minutes
-
-        await pool.query(`
-            INSERT INTO otp_storage (email, otp_hash, expires_at, attempts) 
-            VALUES ($1, $2, $3, 0) 
-            ON CONFLICT (email) DO UPDATE SET otp_hash = $2, expires_at = $3, attempts = 0, blocked_until = NULL
-        `, [email, otpHash, expiresAt]);
-
-        console.log(`OTP for ${email}: ${otp}`); // Log to console for development
-        
-        // In a real app, send email here
-        // transporter.sendMail(...)
-
-        res.json({ success: true, message: 'OTP sent to your email.' });
-    } catch (err) {
-        console.error('Error in route:', req.path, err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-mainRouter.post('/api/auth/verify-otp', async (req, res) => {
-    const { email, otp } = req.body;
-    try {
-        const otpRes = await pool.query('SELECT * FROM otp_storage WHERE email = $1', [email]);
-        if (otpRes.rows.length === 0) return res.status(400).json({ success: false, message: 'OTP not found' });
-
-        const otpData = otpRes.rows[0];
-        if (otpData.blocked_until && new Date(otpData.blocked_until) > new Date()) {
-            return res.status(429).json({ success: false, message: 'Account temporarily blocked.' });
-        }
-        if (new Date(otpData.expires_at) < new Date()) {
-            return res.status(400).json({ success: false, message: 'OTP expired' });
-        }
-
-        const match = await bcrypt.compare(otp, otpData.otp_hash);
-        if (match) {
-            await pool.query('DELETE FROM otp_storage WHERE email = $1', [email]);
-            // In a real app, we might return a short-lived token to allow password reset
-            const userRes = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
-            const user = userRes.rows[0];
-            const token = jwt.sign({ id: user.id, email: user.email, role: user.role, isOtpVerified: true }, JWT_SECRET, { expiresIn: '15m' });
-            res.json({ success: true, resetToken: token });
-        } else {
-            const newAttempts = otpData.attempts + 1;
-            if (newAttempts >= 3) {
-                const blockedUntil = new Date(Date.now() + 5 * 60000); // 5 mins
-                await pool.query('UPDATE otp_storage SET attempts = $1, blocked_until = $2 WHERE email = $3', [newAttempts, blockedUntil, email]);
-                res.status(429).json({ success: false, message: 'Too many incorrect attempts. Blocked for 5 minutes.' });
-            } else {
-                await pool.query('UPDATE otp_storage SET attempts = $1 WHERE email = $3', [newAttempts, email]);
-                res.status(400).json({ success: false, message: 'Invalid OTP' });
-            }
-        }
-    } catch (err) {
-        console.error('Error in route:', req.path, err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-mainRouter.post('/api/auth/reset-password', async (req, res) => {
-    const { token, newPassword } = req.body;
-    try {
-        const decoded = jwt.verify(token, JWT_SECRET);
-        if (!decoded.isOtpVerified) return res.status(401).json({ message: 'Invalid reset token' });
-
-        const hash = await bcrypt.hash(newPassword, 10);
-        await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, decoded.id]);
-        res.json({ success: true, message: 'Password reset successful' });
-    } catch (err) {
-        res.status(401).json({ message: 'Invalid or expired reset token' });
     }
 });
 
@@ -872,26 +696,6 @@ mainRouter.get('/api/media/:id', async (req, res) => {
         res.setHeader('Cache-Control', 'public, max-age=86400');
         res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(image.filename)}"`);
         res.send(image.data);
-    } catch (err) {
-        console.error('Error in route:', req.path, err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-mainRouter.post('/api/settings/change-password', authenticateToken, async (req, res) => {
-    const { currentPassword, newPassword } = req.body;
-    try {
-        const result = await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id]);
-        const user = result.rows[0];
-        
-        if (user.password_hash) {
-            const match = await bcrypt.compare(currentPassword, user.password_hash);
-            if (!match) return res.status(401).json({ message: 'Incorrect current password' });
-        }
-
-        const hash = await bcrypt.hash(newPassword, 10);
-        await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, req.user.id]);
-        res.json({ success: true });
     } catch (err) {
         console.error('Error in route:', req.path, err);
         res.status(500).json({ error: err.message });

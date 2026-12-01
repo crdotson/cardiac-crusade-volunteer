@@ -6,9 +6,10 @@ export interface PasswordValidationResult {
 export function validatePasswordChange(
   currentPassword?: string,
   newPassword?: string,
-  confirmPassword?: string
+  confirmPassword?: string,
+  requireCurrentPassword = true
 ): PasswordValidationResult {
-  if (!currentPassword || !currentPassword.trim()) {
+  if (requireCurrentPassword && (!currentPassword || !currentPassword.trim())) {
     return { isValid: false, error: 'Current password is required' };
   }
   if (!newPassword || newPassword.length < 8) {
