@@ -1,8 +1,10 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { updateUserEmail, updateUserName } from './account-helpers.js';
+import { sendAccountChangeNotification } from './account-notification-helpers.js';
+import { verifyAuthenticationResponse } from '@simplewebauthn/server';
 
-export function createAccountRouter({ pool, jwtSecret, authenticateToken }) {
+export function createAccountRouter({ pool, jwtSecret, authenticateToken, currentChallenges = new Map() }) {
     const router = express.Router();
 
     router.post('/api/settings/change-email', authenticateToken, async (req, res) => {
@@ -103,6 +105,230 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken }) {
             res.status(500).json({ error: err.message });
         } finally {
             if (client) client.release();
+        }
+    });
+
+    // Passkey challenge for account settings verification
+    router.post('/api/auth/fido2/settings-challenge', authenticateToken, async (req, res) => {
+        try {
+            const userRes = await pool.query(
+                `SELECT fido2_credentials FROM users WHERE id = $1`,
+                [req.user.id]
+            );
+
+            if (userRes.rows.length === 0) {
+                return res.status(404).json({ message: 'User not found' });
+            }
+
+            const credentials = userRes.rows[0].fido2_credentials || [];
+
+            if (credentials.length === 0) {
+                return res.status(400).json({ message: 'No passkeys registered' });
+            }
+
+            // Build allowCredentials list
+            const allowCredentials = credentials.map((cred) => ({
+                id: cred.credentialID,
+                type: 'public-key',
+                transports: cred.transports || ['internal', 'hybrid'],
+            }));
+
+            // Generate authentication challenge (similar to login flow)
+            const { generateChallenge } = await import('@simplewebauthn/server');
+            const challenge = generateChallenge();
+
+            // Store challenge in memory (tied to user ID, 5 minute TTL implied)
+            const challengeKey = `settings-${req.user.id}`;
+            currentChallenges.set(challengeKey, challenge);
+
+            // Auto-expire after 5 minutes
+            setTimeout(() => {
+                currentChallenges.delete(challengeKey);
+            }, 5 * 60 * 1000);
+
+            res.json({
+                challenge: Buffer.from(challenge).toString('base64'),
+                timeout: 60000,
+                userVerification: 'preferred',
+                allowCredentials,
+            });
+        } catch (err) {
+            console.error('Error in settings challenge:', err);
+            res.status(500).json({ error: 'Failed to generate challenge' });
+        }
+    });
+
+    // Verify passkey and apply account changes
+    router.post('/api/settings/verify-and-change', authenticateToken, async (req, res) => {
+        const { action, newName, newEmail, webauthnResponse } = req.body;
+
+        try {
+            // Validate request
+            if (!action || !['name', 'email', 'both'].includes(action)) {
+                return res.status(400).json({ message: 'Invalid action' });
+            }
+
+            // Get user's current data
+            const userRes = await pool.query(
+                `SELECT id, email, name, password_hash, fido2_credentials FROM users WHERE id = $1`,
+                [req.user.id]
+            );
+
+            if (userRes.rows.length === 0) {
+                return res.status(404).json({ message: 'User not found' });
+            }
+
+            const user = userRes.rows[0];
+            const previousEmail = user.email;
+            const previousName = user.name;
+
+            // Passkey users (password_hash = NULL) must verify via passkey
+            if (!user.password_hash) {
+                if (!webauthnResponse) {
+                    return res.status(401).json({
+                        message: 'Passkey verification required for this account',
+                    });
+                }
+
+                // Verify the passkey response
+                const challengeKey = `settings-${req.user.id}`;
+                const storedChallenge = currentChallenges.get(challengeKey);
+
+                if (!storedChallenge) {
+                    return res.status(400).json({
+                        message: 'No valid challenge found. Please request a new one.',
+                    });
+                }
+
+                // Find matching credential
+                const credentials = user.fido2_credentials || [];
+                const matchingCred = credentials.find(c => c.credentialID === webauthnResponse.id);
+
+                if (!matchingCred) {
+                    return res.status(400).json({ message: 'Passkey not found' });
+                }
+
+                // Verify authentication response
+                try {
+                    const verification = await verifyAuthenticationResponse({
+                        response: webauthnResponse,
+                        expectedChallenge: storedChallenge,
+                        expectedOrigin: process.env.WEBAUTHN_ORIGIN || 'https://test-cardiaccrusade.dotson97.org',
+                        expectedRPID: process.env.WEBAUTHN_RP_ID || 'test-cardiaccrusade.dotson97.org',
+                        credential: matchingCred,
+                    });
+
+                    if (!verification.verified) {
+                        return res.status(401).json({ message: 'Passkey verification failed' });
+                    }
+
+                    // Update credential sign count
+                    const updatedCredentials = credentials.map(c =>
+                        c.credentialID === webauthnResponse.id
+                            ? { ...c, counter: verification.signCount }
+                            : c
+                    );
+                    await pool.query(
+                        `UPDATE users SET fido2_credentials = $1 WHERE id = $2`,
+                        [JSON.stringify(updatedCredentials), req.user.id]
+                    );
+
+                    // Clear challenge
+                    currentChallenges.delete(challengeKey);
+                } catch (verifyErr) {
+                    console.error('Passkey verification error:', verifyErr);
+                    return res.status(401).json({ message: 'Passkey verification failed' });
+                }
+            }
+
+            // Apply changes in a transaction
+            let client;
+            try {
+                client = await pool.connect();
+                await client.query('BEGIN');
+
+                let updatedUser = { ...user };
+
+                // Update name if requested
+                if (action === 'name' || action === 'both') {
+                    if (!newName) {
+                        throw new Error('New name is required');
+                    }
+                    const nameUpdate = await updateUserName({
+                        pool: client,
+                        userId: req.user.id,
+                        newName,
+                        requirePassword: false,
+                        skipPasswordCheck: true, // Skip since already verified via passkey
+                    });
+                    updatedUser = { ...updatedUser, name: nameUpdate.user.name };
+                }
+
+                // Update email if requested
+                if (action === 'email' || action === 'both') {
+                    if (!newEmail) {
+                        throw new Error('New email is required');
+                    }
+                    const emailUpdate = await updateUserEmail({
+                        pool: client,
+                        userId: req.user.id,
+                        newEmail,
+                        requirePassword: false,
+                        skipPasswordCheck: true, // Skip since already verified via passkey
+                    });
+                    updatedUser = { ...updatedUser, email: emailUpdate.user.email };
+                }
+
+                await client.query('COMMIT');
+
+                // Issue new JWT with updated email (if changed)
+                const token = jwt.sign(
+                    { id: updatedUser.id, email: updatedUser.email, role: updatedUser.role },
+                    jwtSecret,
+                    { expiresIn: '24h' }
+                );
+                res.cookie('token', token, {
+                    httpOnly: true,
+                    secure: process.env.NODE_ENV === 'production',
+                });
+
+                // Send notifications asynchronously (don't block response)
+                sendAccountChangeNotification({
+                    pool,
+                    user: updatedUser,
+                    changeType: action,
+                    oldEmail: previousEmail,
+                    newEmail: updatedUser.email,
+                    newName: updatedUser.name,
+                }).catch(err => {
+                    console.error('Failed to send account change notifications:', err);
+                });
+
+                res.json({ success: true, user: updatedUser });
+            } catch (err) {
+                if (client) {
+                    try {
+                        await client.query('ROLLBACK');
+                    } catch (rollbackErr) {
+                        console.error('Error rolling back profile update:', rollbackErr);
+                    }
+                }
+
+                if (err.status) {
+                    return res.status(err.status).json({ message: err.message });
+                }
+                if (err.code === '23505') {
+                    return res.status(400).json({ message: 'An account with this email already exists' });
+                }
+
+                console.error('Error in verify-and-change route:', err);
+                res.status(500).json({ error: err.message });
+            } finally {
+                if (client) client.release();
+            }
+        } catch (err) {
+            console.error('Error in settings/verify-and-change:', err);
+            res.status(500).json({ error: 'Failed to process account changes' });
         }
     });
 
