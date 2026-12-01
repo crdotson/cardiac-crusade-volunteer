@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type FC, type FormEvent } from 'react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
-import { startRegistration } from '@simplewebauthn/browser';
+import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { Eye, EyeOff } from 'lucide-react';
 import { validatePasswordChange } from '../utils/password-validation';
@@ -124,30 +124,73 @@ const Settings: FC = () => {
       return;
     }
 
-    setIsUpdatingProfile(true);
-    try {
-      const payload = {
-        ...(emailChanged && { newEmail: trimmedEmail }),
-        ...(nameChanged && { newName: trimmedName }),
-        currentPassword: emailPassword,
-      };
-      const endpoint = emailChanged && nameChanged ? 'change-profile' : emailChanged ? 'change-email' : 'change-name';
-      await axios.post(`api/settings/${endpoint}`, payload);
-      if (!await checkAuth()) {
-        setError('Changes were saved, but your session could not be refreshed. Please sign in again.');
-      } else {
-        showSuccess('Account details updated successfully', action);
+    // Check if passkey verification is needed (passkey-only user)
+    const needsPasskey = !user?.hasPassword && (emailChanged || nameChanged);
+
+    if (needsPasskey) {
+      // Passkey verification flow
+      setIsUpdatingProfile(true);
+      try {
+        // Step 1: Get passkey challenge
+        const challengeRes = await axios.post('api/auth/fido2/settings-challenge');
+
+        // Step 2: Authenticate with passkey
+        const authResponse = await startAuthentication({
+          optionsJSON: challengeRes.data,
+        });
+
+        // Step 3: Verify and change account
+        await axios.post('api/settings/verify-and-change', {
+          action: emailChanged && nameChanged ? 'both' : emailChanged ? 'email' : 'name',
+          newName: nameChanged ? trimmedName : undefined,
+          newEmail: emailChanged ? trimmedEmail : undefined,
+          webauthnResponse: authResponse,
+        });
+
+        // Success: Update session and clear form
+        if (!await checkAuth()) {
+          setError('Changes were saved, but your session could not be refreshed. Please sign in again.');
+        } else {
+          showSuccess('Account details updated successfully', action);
+        }
+        setNewEmail('');
+        setNewName('');
+        setEmailPassword('');
+        setShowEmailPassword(false);
+        setIsEditingEmail(false);
+        setIsEditingName(false);
+      } catch (err: unknown) {
+        setError(axios.isAxiosError(err) ? err.response?.data?.message || 'Failed to verify passkey and update account' : 'Failed to verify passkey and update account');
+      } finally {
+        setIsUpdatingProfile(false);
       }
-      setNewEmail('');
-      setNewName('');
-      setEmailPassword('');
-      setShowEmailPassword(false);
-      setIsEditingEmail(false);
-      setIsEditingName(false);
-    } catch (err: unknown) {
-      setError(axios.isAxiosError(err) ? err.response?.data?.message || 'Failed to update account details' : 'Failed to update account details');
-    } finally {
-      setIsUpdatingProfile(false);
+    } else {
+      // Password-based verification flow (existing behavior)
+      setIsUpdatingProfile(true);
+      try {
+        const payload = {
+          ...(emailChanged && { newEmail: trimmedEmail }),
+          ...(nameChanged && { newName: trimmedName }),
+          currentPassword: emailPassword,
+        };
+        const endpoint = emailChanged && nameChanged ? 'change-profile' : emailChanged ? 'change-email' : 'change-name';
+        await axios.post(`api/settings/${endpoint}`, payload);
+        if (!await checkAuth()) {
+          setError('Changes were saved, but your session could not be refreshed. Please sign in again.');
+        } else {
+          showSuccess('Account details updated successfully', action);
+        }
+        setNewEmail('');
+        setNewName('');
+        setEmailPassword('');
+        setShowEmailPassword(false);
+        setIsEditingEmail(false);
+        setIsEditingName(false);
+      } catch (err: unknown) {
+        setError(axios.isAxiosError(err) ? err.response?.data?.message || 'Failed to update account details' : 'Failed to update account details');
+      } finally {
+        setIsUpdatingProfile(false);
+      }
     }
   };
 
@@ -333,7 +376,16 @@ const Settings: FC = () => {
                   onChange={(e) => setNewName(e.target.value)} autoComplete="name"
                   placeholder="Enter your full name" required disabled={isUpdatingProfile} />
               </>}
-              {user?.hasPassword !== false && (
+              {user?.hasPassword === false ? (
+                <div style={{ padding: '0.75rem', backgroundColor: 'var(--light-gray)', borderRadius: '4px', marginBottom: '1rem' }}>
+                  <div style={{ fontSize: '0.9rem', color: 'var(--gray)', marginBottom: '0.5rem' }}>
+                    <strong>Passkey Authentication Required</strong>
+                  </div>
+                  <div style={{ fontSize: '0.85rem', color: 'var(--gray)' }}>
+                    You'll be prompted to verify with your passkey (Face ID, Touch ID, or device lock).
+                  </div>
+                </div>
+              ) : (
                 <>
                   <label htmlFor="email-current-password">Current Password</label>
                   <div className="password-input-wrapper">
@@ -379,10 +431,12 @@ const Settings: FC = () => {
             </form>}
           </div>
           <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
-          {!isEditingPassword && (
-            <button type="button" className="secondary" onClick={() => setIsEditingPassword(true)}>Change Password</button>
-          )}
-          {isEditingPassword && <form onSubmit={handleChangePassword}>
+          {user?.hasPassword && (
+            <>
+              {!isEditingPassword && (
+                <button type="button" className="secondary" onClick={() => setIsEditingPassword(true)}>Change Password</button>
+              )}
+              {isEditingPassword && <form onSubmit={handleChangePassword}>
             <label htmlFor="current-password">Current Password</label>
             <div className="password-input-wrapper">
               <input
@@ -462,7 +516,9 @@ const Settings: FC = () => {
               setShowConfirmPassword(false);
               setError('');
             }}>Cancel</button>
-          </form>}
+            </form>}
+            </>
+          )}
           <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
           <h3>Passkeys / FIDO2</h3>
           <p style={{ color: 'var(--gray)', fontSize: '0.9rem', marginBottom: '1rem' }}>
