@@ -281,7 +281,7 @@ const currentChallenges = new Map();
 // --- Auth Endpoints ---
 
 mainRouter.use(createSignupRouter({ pool, jwtSecret: JWT_SECRET, rpId: RP_ID, origin: ORIGIN }));
-mainRouter.use(createAccountRouter({ pool, jwtSecret: JWT_SECRET, authenticateToken }));
+mainRouter.use(createAccountRouter({ pool, jwtSecret: JWT_SECRET, authenticateToken, currentChallenges }));
 mainRouter.use(createFeedbackRouter({ pool, authenticateToken, authorizeRoles }));
 
 mainRouter.post('/api/login', async (req, res) => {
