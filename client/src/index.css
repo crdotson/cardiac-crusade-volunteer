@@ -55,6 +55,96 @@ button.danger:hover {
   background-color: #c82333;
 }
 
+.feedback-filters {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.feedback-filters select {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+}
+
+.feedback-filters input {
+  width: auto;
+  margin: 0 0.5rem 0 0;
+}
+
+button.feedback-view-help-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0.25rem;
+  background: transparent;
+  color: var(--primary-color);
+}
+
+.feedback-view-help-popover {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  width: min(24rem, 100%);
+  padding: 0.75rem;
+  border: 1px solid var(--light-gray);
+  border-radius: 6px;
+  background: var(--white);
+  color: var(--text-color);
+  box-shadow: var(--shadow);
+}
+
+.feedback-entry {
+  border: 1px solid var(--light-gray);
+  border-radius: 6px;
+  padding: 1rem;
+  background: var(--white);
+}
+
+.feedback-entry-unread {
+  border-left: 4px solid #bc4400;
+  background: #fff7e6;
+}
+
+.feedback-entry-header,
+.feedback-entry-info,
+.feedback-entry-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.feedback-entry-header {
+  justify-content: space-between;
+}
+
+.feedback-entry-status {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+button.feedback-thread-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0;
+  background: transparent;
+  color: var(--primary-color);
+}
+
+button.feedback-user-details {
+  padding: 0;
+  background: transparent;
+  color: var(--primary-color);
+  text-decoration: underline;
+}
+
 input, select {
   padding: 0.5rem;
   border: 1px solid var(--light-gray);
@@ -121,6 +211,34 @@ input, select {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.feedback-nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  color: var(--primary-color);
+}
+
+.feedback-nav-link.has-feedback-badge {
+  margin-right: 0.4rem;
+}
+
+.feedback-nav-badge {
+  position: absolute;
+  top: -0.5rem;
+  right: -0.65rem;
+  min-width: 1.1rem;
+  height: 1.1rem;
+  padding: 0 0.2rem;
+  border-radius: 1rem;
+  background: #a00018;
+  color: white;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1.1rem;
+  text-align: center;
 }
 
 .nav-user-controls .user-role,
