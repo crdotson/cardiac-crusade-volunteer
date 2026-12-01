@@ -174,11 +174,39 @@ async function initDB() {
           user_email VARCHAR(255) NOT NULL,
           user_name VARCHAR(255),
           message TEXT NOT NULL,
-          status VARCHAR(50) DEFAULT 'New',
+          status VARCHAR(50) DEFAULT 'User Submitted',
+          admin_unread BOOLEAN NOT NULL DEFAULT TRUE,
+          user_is_admin BOOLEAN NOT NULL DEFAULT FALSE,
           email_sent BOOLEAN DEFAULT FALSE,
           email_error TEXT,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
         );
+      `);
+
+      await pool.query(`
+        ALTER TABLE feedback ADD COLUMN IF NOT EXISTS admin_unread BOOLEAN NOT NULL DEFAULT TRUE;
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'feedback' AND column_name = 'user_is_admin') THEN
+            ALTER TABLE feedback ADD COLUMN user_is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+            UPDATE feedback SET user_is_admin = TRUE
+              FROM users WHERE feedback.user_id = users.id AND users.role = 'Application Administrator';
+          END IF;
+        END $$;
+        UPDATE feedback SET admin_unread = FALSE WHERE status = 'Reviewed';
+        UPDATE feedback SET status = 'User Submitted' WHERE status IN ('New', 'Reviewed');
+        ALTER TABLE feedback ALTER COLUMN status SET DEFAULT 'User Submitted';
+        CREATE TABLE IF NOT EXISTS feedback_replies (
+          id SERIAL PRIMARY KEY,
+          feedback_id INTEGER NOT NULL REFERENCES feedback(id),
+          author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          author_name VARCHAR(255),
+          is_admin BOOLEAN NOT NULL,
+          message TEXT NOT NULL,
+          created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS feedback_replies_author_created_idx ON feedback_replies (author_id, created_at);
+        CREATE INDEX IF NOT EXISTS feedback_replies_feedback_idx ON feedback_replies (feedback_id, id);
       `);
       
       const adminEmail = 'chris@dotson97.org';
