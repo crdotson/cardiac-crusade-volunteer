@@ -2,9 +2,9 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import { updateUserEmail, updateUserName } from './account-helpers.js';
 import { sendAccountChangeNotification } from './account-notification-helpers.js';
-import { verifyAuthenticationResponse } from '@simplewebauthn/server';
+import { generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 
-export function createAccountRouter({ pool, jwtSecret, authenticateToken, currentChallenges = new Map() }) {
+export function createAccountRouter({ pool, jwtSecret, authenticateToken, currentChallenges = new Map(), rpId, origin }) {
     const router = express.Router();
 
     router.post('/api/settings/change-email', authenticateToken, async (req, res) => {
@@ -126,32 +126,25 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken, curren
                 return res.status(400).json({ message: 'No passkeys registered' });
             }
 
-            // Build allowCredentials list
-            const allowCredentials = credentials.map((cred) => ({
-                id: cred.credentialID,
-                type: 'public-key',
-                transports: cred.transports || ['internal', 'hybrid'],
-            }));
-
-            // Generate authentication challenge (similar to login flow)
-            const { generateChallenge } = await import('@simplewebauthn/server');
-            const challenge = generateChallenge();
-
-            // Store challenge in memory (tied to user ID, 5 minute TTL implied)
-            const challengeKey = `settings-${req.user.id}`;
-            currentChallenges.set(challengeKey, challenge);
-
-            // Auto-expire after 5 minutes
-            setTimeout(() => {
-                currentChallenges.delete(challengeKey);
-            }, 5 * 60 * 1000);
-
-            res.json({
-                challenge: Buffer.from(challenge).toString('base64'),
-                timeout: 60000,
+            const options = await generateAuthenticationOptions({
+                rpID: rpId,
+                allowCredentials: credentials.map((cred) => ({
+                    id: cred.credentialID,
+                    transports: cred.transports || undefined,
+                })),
                 userVerification: 'preferred',
-                allowCredentials,
             });
+
+            const challengeKey = `settings-${req.user.id}`;
+            currentChallenges.set(challengeKey, options.challenge);
+
+            setTimeout(() => {
+                if (currentChallenges.get(challengeKey) === options.challenge) {
+                    currentChallenges.delete(challengeKey);
+                }
+            }, 5 * 60 * 1000).unref();
+
+            res.json(options);
         } catch (err) {
             console.error('Error in settings challenge:', err);
             res.status(500).json({ error: 'Failed to generate challenge' });
@@ -213,9 +206,14 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken, curren
                     const verification = await verifyAuthenticationResponse({
                         response: webauthnResponse,
                         expectedChallenge: storedChallenge,
-                        expectedOrigin: process.env.WEBAUTHN_ORIGIN || 'https://test-cardiaccrusade.dotson97.org',
-                        expectedRPID: process.env.WEBAUTHN_RP_ID || 'test-cardiaccrusade.dotson97.org',
-                        credential: matchingCred,
+                        expectedOrigin: origin,
+                        expectedRPID: rpId,
+                        credential: {
+                            id: matchingCred.credentialID,
+                            publicKey: Buffer.from(matchingCred.credentialPublicKey, 'base64'),
+                            counter: matchingCred.counter || 0,
+                            transports: matchingCred.transports || [],
+                        },
                     });
 
                     if (!verification.verified) {
@@ -225,7 +223,7 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken, curren
                     // Update credential sign count
                     const updatedCredentials = credentials.map(c =>
                         c.credentialID === webauthnResponse.id
-                            ? { ...c, counter: verification.signCount }
+                            ? { ...c, counter: verification.authenticationInfo.newCounter }
                             : c
                     );
                     await pool.query(
