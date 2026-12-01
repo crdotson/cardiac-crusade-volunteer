@@ -221,15 +221,19 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken, curren
                     }
 
                     // Update credential sign count
-                    const updatedCredentials = credentials.map(c =>
-                        c.credentialID === webauthnResponse.id
-                            ? { ...c, counter: verification.authenticationInfo.newCounter }
-                            : c
+                    const updated = await pool.query(
+                        `UPDATE users SET fido2_credentials = (
+                            SELECT jsonb_agg(CASE WHEN credential->>'credentialID' = $2
+                                THEN jsonb_set(credential, '{counter}', to_jsonb($3::bigint)) ELSE credential END)
+                            FROM jsonb_array_elements(fido2_credentials) credential
+                         ) WHERE id = $1
+                           AND fido2_credentials @> jsonb_build_array(jsonb_build_object('credentialID', $2::text))
+                         RETURNING id`,
+                        [req.user.id, webauthnResponse.id, verification.authenticationInfo.newCounter]
                     );
-                    await pool.query(
-                        `UPDATE users SET fido2_credentials = $1 WHERE id = $2`,
-                        [JSON.stringify(updatedCredentials), req.user.id]
-                    );
+                    if (!updated.rows.length) {
+                        return res.status(409).json({ message: 'Passkey no longer available' });
+                    }
 
                     // Clear challenge
                     currentChallenges.delete(challengeKey);

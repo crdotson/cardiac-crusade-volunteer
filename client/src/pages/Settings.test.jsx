@@ -7,12 +7,13 @@ import Settings from './Settings';
 import Navbar from '../components/Navbar';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
+import { startAuthentication } from '@simplewebauthn/browser';
 
 vi.mock('axios', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), isAxiosError: (err) => Boolean(err?.response) },
 }));
 vi.mock('../context/AuthContext', () => ({ useAuth: vi.fn() }));
-vi.mock('@simplewebauthn/browser', () => ({ startRegistration: vi.fn() }));
+vi.mock('@simplewebauthn/browser', () => ({ startRegistration: vi.fn(), startAuthentication: vi.fn() }));
 
 const user = { email: 'person@example.com', name: 'Jane Doe', role: 'Volunteer', hasPassword: true };
 const settings = {
@@ -28,6 +29,7 @@ beforeEach(() => {
     data: url === 'api/settings' ? settings : [],
   }));
   axios.post.mockResolvedValue({ data: {} });
+  startAuthentication.mockResolvedValue({ id: 'passkey' });
 });
 
 afterEach(cleanup);
@@ -99,8 +101,8 @@ describe('settings view and edit modes', () => {
     fireEvent.change(screen.getByLabelText('New Full Name'), { target: { value: ' Jane Smith ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Update Name' }));
     await waitFor(() => expect(screen.queryByLabelText('New Full Name')).toBeNull());
-    expect(axios.post).toHaveBeenLastCalledWith('api/settings/change-name', {
-      newName: 'Jane Smith', currentPassword: '',
+    expect(axios.post).toHaveBeenLastCalledWith('api/settings/verify-and-change', {
+      action: 'name', newName: 'Jane Smith', newEmail: undefined, webauthnResponse: { id: 'passkey' },
     });
   });
 
@@ -144,9 +146,35 @@ describe('settings view and edit modes', () => {
     fireEvent.change(screen.getByLabelText('New Email Address'), { target: { value: 'new@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Update Email' }));
     await waitFor(() => expect(screen.queryByLabelText('New Email Address')).toBeNull());
-    expect(axios.post).toHaveBeenCalledWith('api/settings/change-email', {
-      newEmail: 'new@example.com', currentPassword: '',
+    expect(axios.post).toHaveBeenCalledWith('api/settings/verify-and-change', {
+      action: 'email', newEmail: 'new@example.com', newName: undefined, webauthnResponse: { id: 'passkey' },
     });
+  });
+
+  it('lets passkey-only users add a password without a current password', async () => {
+    useAuth.mockReturnValue({ user: { ...user, hasPassword: false }, checkAuth: vi.fn().mockResolvedValue(true) });
+    render(<Settings />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Password' }));
+    expect(screen.queryByLabelText('Current Password')).toBeNull();
+    fireEvent.change(screen.getByLabelText('New Password'), { target: { value: 'newpassword' } });
+    fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'newpassword' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Password' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('api/settings/change-password', {
+      currentPassword: '', newPassword: 'newpassword',
+    }));
+    expect(await screen.findByText('Password added successfully')).toBeTruthy();
+  });
+
+  it('verifies a registered passkey before removing a password', async () => {
+    axios.get.mockImplementation((url) => Promise.resolve({ data: url === 'api/settings' ? settings : [{ id: 'passkey', deviceName: 'Device' }] }));
+    render(<Settings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Password' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify Passkey and Remove Password' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('api/settings/remove-password', {
+      webauthnResponse: { id: 'passkey' },
+    }));
+    expect(axios.post).toHaveBeenCalledWith('api/auth/fido2/remove-password-options');
+    expect(await screen.findByText('Password removed successfully')).toBeTruthy();
   });
 
   it('edits admin settings separately from the login content draft', async () => {
