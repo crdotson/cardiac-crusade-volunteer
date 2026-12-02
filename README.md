@@ -22,6 +22,9 @@ A comprehensive web application for coordinating volunteers to map Automated Ext
 ### Security
 - **Multi-Method Auth**: Supports Passkeys (FIDO2/WebAuthn), Social Login (Google/Facebook), and OTP-secured Email/Password.
 - **Volunteer Signup**: Accounts are created only after a password or verified passkey is provided. If passkey-only setup fails, return to signup to choose a password; a passkey can be added later in Settings.
+- **Account Recovery**: The login page can send a short-lived recovery code to the account email using the configured SMTP server. After entering it, the user may set a password or add a passkey. Existing passkeys remain registered. Email ownership is not verified at signup; requiring verification remains a future improvement.
+- **Passkey sign-in**: Leave the email field blank to use a discoverable passkey, or enter the account email to use an existing non-discoverable passkey.
+- **Future security improvements**: Require fresh authentication before adding sign-in methods, and consider email ownership verification. Recovery request IP throttling is per application process; the per-code attempt limit is stored in PostgreSQL.
 - **Signup testing**: See the [signup defect notes](docs/pr-docs/defect-signup-passkey-skip-pr.md) for the flow, automated tests, and manual retesting steps.
 - **Admin Controls**: Manage Google API keys and project settings directly from the UI.
 
@@ -92,8 +95,8 @@ After logging in for the first time:
 ## Settings (Cog-Icon)
 ### Security (All Users)
 * Edit Email and/or Name (requires current-password if your account has a password)
-* Change Password
-* Passkeys (can be registered or deleted) 
+* Add or change a password; removing it requires verifying a registered passkey.
+* Register or delete passkeys. The last passkey cannot be removed unless the account has a password.
 ### Admin Controls (Admin Only)
 * System / Server configuration, see quick-start
 ### Login Screen Rich Content & Pictures (Admin Only)
