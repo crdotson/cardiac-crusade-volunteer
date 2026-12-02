@@ -1,10 +1,16 @@
-import { useState, useEffect, type FC, type FormEvent } from 'react';
+import { useState, useEffect, useRef, type FC, type FormEvent } from 'react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { startRegistration } from '@simplewebauthn/browser';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { Eye, EyeOff } from 'lucide-react';
 import { validatePasswordChange } from '../utils/password-validation';
+
+const normalizeContent = (html: string) => {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  return template.innerHTML;
+};
 
 const Settings: FC = () => {
   const [currentPassword, setCurrentPassword] = useState('');
@@ -17,6 +23,11 @@ const Settings: FC = () => {
   const [emailPassword, setEmailPassword] = useState('');
   const [showEmailPassword, setShowEmailPassword] = useState(false);
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [isEditingEmail, setIsEditingEmail] = useState(false);
+  const [isEditingPassword, setIsEditingPassword] = useState(false);
+  const [isEditingAdmin, setIsEditingAdmin] = useState(false);
+  const [isSavingAdmin, setIsSavingAdmin] = useState(false);
   const [googleApiKey, setGoogleApiKey] = useState('');
   const [googlePlacesLimit, setGooglePlacesLimit] = useState('10');
   const [defaultMapCenter, setDefaultMapCenter] = useState('');
@@ -26,12 +37,31 @@ const Settings: FC = () => {
   const [smtpFrom, setSmtpFrom] = useState('noreply@cardiaccrusade.org');
   const [smtpUser, setSmtpUser] = useState('');
   const [smtpPass, setSmtpPass] = useState('');
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const adminSnapshot = useRef<{
+    googleApiKey: string; googlePlacesLimit: string; defaultMapCenter: string;
+    defaultMapRadiusMiles: string; smtpHost: string; smtpPort: string;
+    smtpFrom: string; smtpUser: string; smtpPass: string;
+  } | null>(null);
   const [loginPageContent, setLoginPageContent] = useState('');
+  const [savedLoginPageContent, setSavedLoginPageContent] = useState('');
   const [isSavingContent, setIsSavingContent] = useState(false);
+  const [loginContentTab, setLoginContentTab] = useState<'edit' | 'preview'>('preview');
+  const [isUploadingContentImage, setIsUploadingContentImage] = useState(false);
   const [credentials, setCredentials] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const activity = useRef(0);
   const { user, checkAuth } = useAuth();
+
+  const clearSuccess = () => {
+    activity.current += 1;
+    setMessage('');
+  };
+
+  const showSuccess = (text: string, action: number) => {
+    if (activity.current === action) setMessage(text);
+  };
 
   const fetchSettings = async () => {
     try {
@@ -46,8 +76,11 @@ const Settings: FC = () => {
       setSmtpUser(res.data.smtp_user || '');
       setSmtpPass(res.data.smtp_pass || '');
       setLoginPageContent(res.data.login_page_content || '');
+      setSavedLoginPageContent(res.data.login_page_content || '');
+      setSettingsLoaded(true);
     } catch (err) {
-      console.error('Failed to fetch settings');
+      console.error('Failed to fetch settings', err);
+      setError('Failed to load settings. Reload the page to try again.');
     }
   };
 
@@ -69,6 +102,7 @@ const Settings: FC = () => {
     e.preventDefault();
     setError('');
     setMessage('');
+    const action = activity.current;
 
     const trimmedEmail = newEmail.trim();
     if (!trimmedEmail) {
@@ -83,10 +117,11 @@ const Settings: FC = () => {
         currentPassword: emailPassword,
       });
       await checkAuth();
-      setMessage('Email address updated successfully');
+      showSuccess('Email address updated successfully', action);
       setNewEmail('');
       setEmailPassword('');
       setShowEmailPassword(false);
+      setIsEditingEmail(false);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to update email address');
     } finally {
@@ -98,6 +133,7 @@ const Settings: FC = () => {
     e.preventDefault();
     setError('');
     setMessage('');
+    const action = activity.current;
 
     const validation = validatePasswordChange(currentPassword, newPassword, confirmPassword);
     if (!validation.isValid) {
@@ -105,17 +141,21 @@ const Settings: FC = () => {
       return;
     }
 
+    setIsUpdatingPassword(true);
     try {
       await axios.post('api/settings/change-password', { currentPassword, newPassword });
-      setMessage('Password updated successfully');
+      showSuccess('Password updated successfully', action);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setShowCurrentPassword(false);
       setShowNewPassword(false);
       setShowConfirmPassword(false);
+      setIsEditingPassword(false);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to update password');
+    } finally {
+      setIsUpdatingPassword(false);
     }
   };
 
@@ -123,6 +163,8 @@ const Settings: FC = () => {
     e.preventDefault();
     setError('');
     setMessage('');
+    const action = activity.current;
+    setIsSavingAdmin(true);
     try {
       await axios.post('api/settings', {
         settings: {
@@ -135,26 +177,31 @@ const Settings: FC = () => {
           smtp_from: smtpFrom,
           smtp_user: smtpUser,
           smtp_pass: smtpPass,
-          login_page_content: loginPageContent,
         }
       });
-      setMessage('Admin settings saved successfully');
+      showSuccess('Admin settings saved successfully', action);
+      setIsEditingAdmin(false);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to save admin settings');
+    } finally {
+      setIsSavingAdmin(false);
     }
   };
 
   const handleSaveLoginContent = async () => {
     setError('');
     setMessage('');
+    const action = activity.current;
     setIsSavingContent(true);
+    const contentToSave = loginPageContent;
     try {
       await axios.post('api/settings', {
         settings: {
-          login_page_content: loginPageContent,
+          login_page_content: contentToSave,
         }
       });
-      setMessage('Login screen content saved successfully');
+      showSuccess('Login screen content saved successfully', action);
+      setSavedLoginPageContent(contentToSave);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to save login screen content');
     } finally {
@@ -165,6 +212,7 @@ const Settings: FC = () => {
   const handleRegisterPasskey = async () => {
     setError('');
     setMessage('');
+    const action = activity.current;
     
     const passkeyName = window.prompt("Provide a name for this passkey, to remind you which device you created it on.");
     if (!passkeyName) return;
@@ -181,7 +229,7 @@ const Settings: FC = () => {
       });
 
       if (verifyRes.data.verified) {
-        setMessage('Passkey registered successfully');
+        showSuccess('Passkey registered successfully', action);
         fetchCredentials(); // Refresh list
       } else {
         setError('Passkey registration failed');
@@ -193,9 +241,10 @@ const Settings: FC = () => {
 
   const handleDeletePasskey = async (id: string) => {
     if (!window.confirm('Are you sure you want to delete this passkey?')) return;
+    const action = activity.current;
     try {
       await axios.delete(`api/auth/fido2/credentials/${id}`);
-      setMessage('Passkey deleted successfully');
+      showSuccess('Passkey deleted successfully', action);
       fetchCredentials(); // Refresh list
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to delete passkey');
@@ -213,23 +262,32 @@ const Settings: FC = () => {
   };
 
   const isAdmin = user?.role === 'Application Administrator';
+  const isLoginContentDirty = normalizeContent(loginPageContent) !== normalizeContent(savedLoginPageContent);
 
   return (
-    <div className="container">
+    <div className="container" onClickCapture={(e) => {
+      if ((e.target as Element).closest('button')) clearSuccess();
+    }} onInputCapture={clearSuccess} onChangeCapture={clearSuccess} onSubmitCapture={clearSuccess}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <h2 style={{ color: 'var(--primary-color)', margin: 0 }}>Settings</h2>
+        <div>
+          <h2 style={{ color: 'var(--primary-color)', margin: 0 }}>Settings</h2>
+          {user?.role && <p style={{ color: 'var(--gray)', fontSize: '0.9rem', overflowWrap: 'anywhere' }}>Role: {user.role}</p>}
+        </div>
       </div>
       {error && <div className="error-message">{error}</div>}
-      {message && <div className="success-message">{message}</div>}
+      {message && <div className="success-message" role="status">{message}</div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem' }}>
+      <div className={`settings-grid${isAdmin ? ' settings-grid-admin' : ''}`}>
         <div className="card">
           <h3>Security</h3>
           <div style={{ marginBottom: '1rem' }}>
-            <div style={{ fontSize: '0.9rem', color: 'var(--gray)', marginBottom: '0.75rem' }}>
+            <div style={{ fontSize: '0.9rem', color: 'var(--gray)', marginBottom: '0.75rem', overflowWrap: 'anywhere' }}>
               Current Email: <strong>{user?.email}</strong>
             </div>
-            <form onSubmit={handleChangeEmail}>
+            {!isEditingEmail && (
+              <button type="button" className="secondary" onClick={() => setIsEditingEmail(true)}>Edit Email</button>
+            )}
+            {isEditingEmail && <form onSubmit={handleChangeEmail}>
               <label htmlFor="new-email">New Email Address</label>
               <input
                 id="new-email"
@@ -276,10 +334,20 @@ const Settings: FC = () => {
               >
                 {isUpdatingEmail ? 'Updating Email...' : 'Update Email'}
               </button>
-            </form>
+              <button type="button" className="secondary" disabled={isUpdatingEmail} onClick={() => {
+                setIsEditingEmail(false);
+                setNewEmail('');
+                setEmailPassword('');
+                setShowEmailPassword(false);
+                setError('');
+              }}>Cancel</button>
+            </form>}
           </div>
           <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
-          <form onSubmit={handleChangePassword}>
+          {!isEditingPassword && (
+            <button type="button" className="secondary" onClick={() => setIsEditingPassword(true)}>Change Password</button>
+          )}
+          {isEditingPassword && <form onSubmit={handleChangePassword}>
             <label htmlFor="current-password">Current Password</label>
             <div className="password-input-wrapper">
               <input
@@ -348,8 +416,18 @@ const Settings: FC = () => {
               </button>
             </div>
 
-            <button type="submit" className="primary" style={{ width: '100%', marginBottom: '1rem' }}>Update Password</button>
-          </form>
+            <button type="submit" className="primary" disabled={isUpdatingPassword} style={{ width: '100%', marginBottom: '1rem' }}>{isUpdatingPassword ? 'Updating Password...' : 'Update Password'}</button>
+            <button type="button" className="secondary" disabled={isUpdatingPassword} onClick={() => {
+              setIsEditingPassword(false);
+              setCurrentPassword('');
+              setNewPassword('');
+              setConfirmPassword('');
+              setShowCurrentPassword(false);
+              setShowNewPassword(false);
+              setShowConfirmPassword(false);
+              setError('');
+            }}>Cancel</button>
+          </form>}
           <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
           <h3>Passkeys / FIDO2</h3>
           <p style={{ color: 'var(--gray)', fontSize: '0.9rem', marginBottom: '1rem' }}>
@@ -400,27 +478,60 @@ const Settings: FC = () => {
               </span>
             </div>
             <form onSubmit={handleSaveAdminSettings}>
-              <label>Google Places API Key</label>
-              <input type="password" value={googleApiKey} onChange={(e) => setGoogleApiKey(e.target.value)} />
-              <label>Google Places Limit</label>
-              <input type="number" value={googlePlacesLimit} onChange={(e) => setGooglePlacesLimit(e.target.value)} />
-              <label>Default Map Center (Lat, Lng)</label>
-              <input type="text" value={defaultMapCenter} onChange={(e) => setDefaultMapCenter(e.target.value)} />
-              <label>Default Map Radius (Miles)</label>
-              <input type="number" step="0.1" value={defaultMapRadiusMiles} onChange={(e) => setDefaultMapRadiusMiles(e.target.value)} />
+              <fieldset disabled={!isEditingAdmin || isSavingAdmin} className="settings-fields">
+              <label htmlFor="google-api-key">Google Places API Key</label>
+              <input id="google-api-key" type="password" value={googleApiKey} onChange={(e) => setGoogleApiKey(e.target.value)} />
+              <label htmlFor="google-places-limit">Google Places Limit</label>
+              <input id="google-places-limit" type="number" value={googlePlacesLimit} onChange={(e) => setGooglePlacesLimit(e.target.value)} />
+              <label htmlFor="default-map-center">Default Map Center (Lat, Lng)</label>
+              <input id="default-map-center" type="text" value={defaultMapCenter} onChange={(e) => setDefaultMapCenter(e.target.value)} />
+              <label htmlFor="default-map-radius">Default Map Radius (Miles)</label>
+              <input id="default-map-radius" type="number" step="0.1" value={defaultMapRadiusMiles} onChange={(e) => setDefaultMapRadiusMiles(e.target.value)} />
               <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
               <h4 style={{ marginTop: 0, marginBottom: '0.75rem' }}>Email Server (SMTP)</h4>
-              <label>SMTP Host</label>
-              <input type="text" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="192.168.205.12" />
-              <label>SMTP Port</label>
-              <input type="number" value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} placeholder="25" />
-              <label>From Email Address</label>
-              <input type="email" value={smtpFrom} onChange={(e) => setSmtpFrom(e.target.value)} placeholder="noreply@cardiaccrusade.org" />
-              <label>SMTP Username (Optional)</label>
-              <input type="text" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} autoComplete="off" />
-              <label>SMTP Password (Optional)</label>
-              <input type="password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} autoComplete="new-password" />
-              <button type="submit" className="primary" style={{ width: '100%', marginBottom: '1rem' }}>Save Admin Settings</button>
+              <label htmlFor="smtp-host">SMTP Host</label>
+              <input id="smtp-host" type="text" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="192.168.205.12" />
+              <label htmlFor="smtp-port">SMTP Port</label>
+              <input id="smtp-port" type="number" value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} placeholder="25" />
+              <label htmlFor="smtp-from">From Email Address</label>
+              <input id="smtp-from" type="email" value={smtpFrom} onChange={(e) => setSmtpFrom(e.target.value)} placeholder="noreply@cardiaccrusade.org" />
+              <label htmlFor="smtp-user">SMTP Username (Optional)</label>
+              <input id="smtp-user" type="text" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} autoComplete="off" />
+              <label htmlFor="smtp-pass">SMTP Password (Optional)</label>
+              <input id="smtp-pass" type="password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} autoComplete="new-password" />
+              </fieldset>
+              {/* Replacing the button prevents the edit click from submitting the newly rendered form. */}
+              {isEditingAdmin ? (
+                <div key="editing">
+                <button key="save" type="submit" className="primary" disabled={isSavingAdmin} style={{ width: '100%', marginBottom: '1rem' }}>
+                  {isSavingAdmin ? 'Saving...' : 'Save Admin Settings'}
+                </button>
+                <button type="button" className="secondary" disabled={isSavingAdmin} onClick={() => {
+                  if (adminSnapshot.current) {
+                    const snapshot = adminSnapshot.current;
+                    setGoogleApiKey(snapshot.googleApiKey);
+                    setGooglePlacesLimit(snapshot.googlePlacesLimit);
+                    setDefaultMapCenter(snapshot.defaultMapCenter);
+                    setDefaultMapRadiusMiles(snapshot.defaultMapRadiusMiles);
+                    setSmtpHost(snapshot.smtpHost);
+                    setSmtpPort(snapshot.smtpPort);
+                    setSmtpFrom(snapshot.smtpFrom);
+                    setSmtpUser(snapshot.smtpUser);
+                    setSmtpPass(snapshot.smtpPass);
+                  }
+                  setIsEditingAdmin(false);
+                  setError('');
+                }}>Cancel</button>
+                </div>
+              ) : (
+                <button key="edit" type="button" className="secondary" disabled={!settingsLoaded} onClick={() => {
+                  adminSnapshot.current = {
+                    googleApiKey, googlePlacesLimit, defaultMapCenter, defaultMapRadiusMiles,
+                    smtpHost, smtpPort, smtpFrom, smtpUser, smtpPass,
+                  };
+                  setIsEditingAdmin(true);
+                }} style={{ width: '100%', marginBottom: '1rem' }}>Edit Admin Settings</button>
+              )}
             </form>
             <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
             <h3>Database</h3>
@@ -442,13 +553,35 @@ const Settings: FC = () => {
             <p style={{ fontSize: '0.9rem', color: 'var(--gray)', marginTop: 0, marginBottom: '0.75rem' }}>
               Format text, add bullet points, links, and upload pictures (such as mobile app store QR codes, announcements, or instructions). Uploaded images are stored securely in PostgreSQL.
             </p>
-            <RichTextEditor value={loginPageContent} onChange={setLoginPageContent} />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.75rem' }}>
+            <RichTextEditor
+              value={loginPageContent}
+              onChange={setLoginPageContent}
+              activeTab={loginContentTab}
+              onActiveTabChange={setLoginContentTab}
+              isUploading={isUploadingContentImage}
+              onUploadingChange={setIsUploadingContentImage}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+              {(loginContentTab === 'edit' || isLoginContentDirty) && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={isSavingContent || isUploadingContentImage}
+                  onClick={() => {
+                    setLoginPageContent(savedLoginPageContent);
+                    setLoginContentTab('preview');
+                    setError('');
+                  }}
+                  style={{ padding: '0.5rem 1.25rem', marginBottom: 0 }}
+                >
+                  Cancel Login Content
+                </button>
+              )}
               <button
                 type="button"
-                className="primary"
+                className="primary login-content-save"
                 onClick={handleSaveLoginContent}
-                disabled={isSavingContent}
+                disabled={isSavingContent || isUploadingContentImage || !isLoginContentDirty}
                 style={{ padding: '0.5rem 1.25rem', marginBottom: 0 }}
               >
                 {isSavingContent ? 'Saving...' : 'Save Login Content'}

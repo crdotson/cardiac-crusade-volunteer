@@ -21,23 +21,25 @@ const Navbar: React.FC = () => {
 
   return (
     <nav className="nav-bar">
-      <div className="nav-brand">
-        <h2 className="brand-title">Cardiac Crusade</h2>
-      </div>
-      
-      <div className="nav-user-controls">
-        <span className="user-email">{user.email}</span>
-        <span className="user-role">({user.role})</span>
-        <Link to="/feedback" title="Feedback" aria-label="Feedback" className="settings-link" style={{ display: 'flex', alignItems: 'center', textDecoration: 'none', color: 'var(--primary-color)' }}>
-          <HelpCircle size={20} />
-        </Link>
-        <Link to="/settings" title={`Settings (v${typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''})`} className="settings-link" style={{ display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}>
-          <span style={{ fontSize: '1.2rem' }}>⚙️</span>
-        </Link>
-        <button onClick={handleLogout} className="secondary logout-button" title="Logout">
-          <span className="logout-text">Logout</span>
-          <span className="logout-icon" style={{ display: 'none' }}>⏻</span>
-        </button>
+      <div className="nav-top">
+        <div className="nav-brand">
+          <h2 className="brand-title">Cardiac Crusade</h2>
+        </div>
+
+        <div className="nav-user-controls">
+          <span className="user-email">{user.email}</span>
+          <span className="user-role">({user.role})</span>
+          <Link to="/feedback" title="Feedback" aria-label="Feedback" className="settings-link" style={{ display: 'flex', alignItems: 'center', textDecoration: 'none', color: 'var(--primary-color)' }}>
+            <HelpCircle size={20} />
+          </Link>
+          <Link to="/settings" title={`Settings (v${typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''})`} className="settings-link" style={{ display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}>
+            <span style={{ fontSize: '1.2rem' }}>⚙️</span>
+          </Link>
+          <button onClick={handleLogout} className="secondary logout-button" title="Logout">
+            <span className="logout-text">Logout</span>
+            <span className="logout-icon" style={{ display: 'none' }}>⏻</span>
+          </button>
+        </div>
       </div>
 
       <ul className="nav-links">
