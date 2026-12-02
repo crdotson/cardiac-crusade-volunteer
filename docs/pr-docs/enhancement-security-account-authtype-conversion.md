@@ -14,6 +14,9 @@ recovery that can set a password or register a passkey. Preserve open
 volunteer signup and support both discoverable and email-directed
 passkey login.
 
+Send account change notifications for name and email updates made by
+password users, matching the existing passkey-only behavior.
+
 Add authentication, recovery, UI, and PostgreSQL concurrency tests.
 
 Related to issue #9
@@ -81,6 +84,14 @@ The existing forgot-password flow generated a code and logged it, but did not se
 - SMTP failures are logged on the server; the public response remains generic rather than revealing whether an account exists or delivery succeeded. The local development environment cannot verify live SMTP delivery.
 - Startup adds recovery-related columns to `otp_storage` and invalidates legacy OTP hashes that lack the new issuance timestamp. Previously issued codes and old reset tokens should not be relied on across deployment.
 
+### Account change notifications (minor related fix)
+
+Live email testing of profile changes on a local environment found that name and email changes made by users with a password sent no notification. Only the passkey-only `verify-and-change` route called `sendAccountChangeNotification`, although the README says users are notified of email and name updates. This was pre-existing behavior (no commit removed it), not a regression from this work.
+
+- `POST /api/settings/change-name`, `change-email`, and `change-profile` in `server/account-routes.js` now send the same notifications as `verify-and-change`: a name change notifies the previous account email; an email change notifies both the old and new addresses.
+- The previous email comes from the authenticated session. Sending is asynchronous and failures are only logged, so SMTP problems never block or fail the account update.
+- No new automated test covers these calls; the router does not currently allow a mail transport to be injected. Existing account tests still pass. Verify manually (see checklist item 11).
+
 ## Known limitations and follow-up
 
 - Signup does **not** require email ownership verification or administrator approval. Successful recovery demonstrates access to the current mailbox, but does not prove that the mailbox owner originally created the account. A future email-verification feature should clear any verification state when an account email changes.
@@ -96,7 +107,7 @@ The existing forgot-password flow generated a code and logged it, but did not se
 | [`server/security-routes.js`](../../server/security-routes.js) | Authenticated passkey registration, deletion, password addition/change, and verified password removal. |
 | [`server/recovery-routes.js`](../../server/recovery-routes.js) | SMTP code delivery, recovery verification, password reset, and recovery passkey registration. |
 | [`server/index.js`](../../server/index.js) | Mounts the new routers, migrates recovery storage, updates passkey login counters, and makes password login errors generic. |
-| [`server/account-routes.js`](../../server/account-routes.js) | Updates the verified passkey counter without replacing the full credential list. |
+| [`server/account-routes.js`](../../server/account-routes.js) | Updates the verified passkey counter without replacing the full credential list, and sends change notifications for password-user name/email updates. |
 | [`client/src/pages/Settings.tsx`](../../client/src/pages/Settings.tsx) and [`client/src/utils/password-validation.ts`](../../client/src/utils/password-validation.ts) | Add/change/remove password actions and validation. |
 | [`client/src/pages/Login.tsx`](../../client/src/pages/Login.tsx) and [`client/src/pages/ForgotPassword.tsx`](../../client/src/pages/ForgotPassword.tsx) | Optional email-directed passkey login and the code-based recovery UI. |
 | [`server/test/security-routes.test.js`](../../server/test/security-routes.test.js), [`server/test/recovery-routes.test.js`](../../server/test/recovery-routes.test.js), and [`server/test/security-integration.test.js`](../../server/test/security-integration.test.js) | Endpoint and PostgreSQL integration coverage. |
@@ -161,3 +172,4 @@ Use the external test deployment, disposable accounts, and email inboxes the tes
 8. **Passkey login variants:** On real devices, test a discoverable passkey with the email field blank. Where a suitable existing non-discoverable credential is available, enter the account email and verify email-directed passkey sign-in.
 9. **Recovery safeguards:** On disposable accounts, check an incorrect or expired code, the three-attempt block, code reuse, and reuse of a recovery token after completing recovery. Confirm recovery does not continue after the account email changes. Allow for the one-minute resend cooldown and five-minute block when repeating attempts.
 10. **Deployment migration:** On an isolated test database containing prior application data, verify startup succeeds, existing users and passkeys remain intact, and new recovery requests work. Old in-flight codes and reset tokens should be treated as invalid after deployment.
+11. **Account change notifications:** As a password user, change the name and then the email. Confirm the name notice arrives at the previous address, and the email change notifies both the old and new addresses. Repeat with a passkey-only account and confirm the existing notifications still arrive. Confirm the change still succeeds when SMTP is unavailable.
