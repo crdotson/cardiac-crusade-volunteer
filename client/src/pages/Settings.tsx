@@ -13,16 +13,25 @@ const Settings: FC = () => {
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [emailPassword, setEmailPassword] = useState('');
+  const [showEmailPassword, setShowEmailPassword] = useState(false);
+  const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
   const [googleApiKey, setGoogleApiKey] = useState('');
   const [googlePlacesLimit, setGooglePlacesLimit] = useState('10');
   const [defaultMapCenter, setDefaultMapCenter] = useState('');
   const [defaultMapRadiusMiles, setDefaultMapRadiusMiles] = useState('5');
+  const [smtpHost, setSmtpHost] = useState('192.168.205.12');
+  const [smtpPort, setSmtpPort] = useState('25');
+  const [smtpFrom, setSmtpFrom] = useState('noreply@cardiaccrusade.org');
+  const [smtpUser, setSmtpUser] = useState('');
+  const [smtpPass, setSmtpPass] = useState('');
   const [loginPageContent, setLoginPageContent] = useState('');
   const [isSavingContent, setIsSavingContent] = useState(false);
   const [credentials, setCredentials] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const { user } = useAuth();
+  const { user, checkAuth } = useAuth();
 
   const fetchSettings = async () => {
     try {
@@ -31,6 +40,11 @@ const Settings: FC = () => {
       setGooglePlacesLimit(res.data.google_places_limit || '10');
       setDefaultMapCenter(res.data.default_map_center || '38.0406, -84.5037');
       setDefaultMapRadiusMiles(res.data.default_map_radius_miles || '5');
+      setSmtpHost(res.data.smtp_host || '192.168.205.12');
+      setSmtpPort(res.data.smtp_port || '25');
+      setSmtpFrom(res.data.smtp_from || 'noreply@cardiaccrusade.org');
+      setSmtpUser(res.data.smtp_user || '');
+      setSmtpPass(res.data.smtp_pass || '');
       setLoginPageContent(res.data.login_page_content || '');
     } catch (err) {
       console.error('Failed to fetch settings');
@@ -50,6 +64,35 @@ const Settings: FC = () => {
     fetchSettings();
     fetchCredentials();
   }, []);
+
+  const handleChangeEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setMessage('');
+
+    const trimmedEmail = newEmail.trim();
+    if (!trimmedEmail) {
+      setError('New email address is required');
+      return;
+    }
+
+    setIsUpdatingEmail(true);
+    try {
+      await axios.post('api/settings/change-email', {
+        newEmail: trimmedEmail,
+        currentPassword: emailPassword,
+      });
+      await checkAuth();
+      setMessage('Email address updated successfully');
+      setNewEmail('');
+      setEmailPassword('');
+      setShowEmailPassword(false);
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Failed to update email address');
+    } finally {
+      setIsUpdatingEmail(false);
+    }
+  };
 
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
@@ -87,6 +130,11 @@ const Settings: FC = () => {
           google_places_limit: googlePlacesLimit,
           default_map_center: defaultMapCenter,
           default_map_radius_miles: defaultMapRadiusMiles,
+          smtp_host: smtpHost,
+          smtp_port: smtpPort,
+          smtp_from: smtpFrom,
+          smtp_user: smtpUser,
+          smtp_pass: smtpPass,
           login_page_content: loginPageContent,
         }
       });
@@ -177,6 +225,60 @@ const Settings: FC = () => {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem' }}>
         <div className="card">
           <h3>Security</h3>
+          <div style={{ marginBottom: '1rem' }}>
+            <div style={{ fontSize: '0.9rem', color: 'var(--gray)', marginBottom: '0.75rem' }}>
+              Current Email: <strong>{user?.email}</strong>
+            </div>
+            <form onSubmit={handleChangeEmail}>
+              <label htmlFor="new-email">New Email Address</label>
+              <input
+                id="new-email"
+                name="new-email"
+                type="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                autoComplete="email"
+                placeholder="Enter new email address"
+                required
+              />
+
+              {user?.hasPassword !== false && (
+                <>
+                  <label htmlFor="email-current-password">Current Password</label>
+                  <div className="password-input-wrapper">
+                    <input
+                      id="email-current-password"
+                      name="email-current-password"
+                      type={showEmailPassword ? 'text' : 'password'}
+                      value={emailPassword}
+                      onChange={(e) => setEmailPassword(e.target.value)}
+                      autoComplete="current-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="password-toggle-btn"
+                      onClick={() => setShowEmailPassword((prev) => !prev)}
+                      aria-label={showEmailPassword ? 'Hide current password' : 'Show current password'}
+                      tabIndex={-1}
+                    >
+                      {showEmailPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="submit"
+                className="primary"
+                disabled={isUpdatingEmail}
+                style={{ width: '100%', marginBottom: '0.5rem' }}
+              >
+                {isUpdatingEmail ? 'Updating Email...' : 'Update Email'}
+              </button>
+            </form>
+          </div>
+          <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
           <form onSubmit={handleChangePassword}>
             <label htmlFor="current-password">Current Password</label>
             <div className="password-input-wrapper">
@@ -306,6 +408,18 @@ const Settings: FC = () => {
               <input type="text" value={defaultMapCenter} onChange={(e) => setDefaultMapCenter(e.target.value)} />
               <label>Default Map Radius (Miles)</label>
               <input type="number" step="0.1" value={defaultMapRadiusMiles} onChange={(e) => setDefaultMapRadiusMiles(e.target.value)} />
+              <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
+              <h4 style={{ marginTop: 0, marginBottom: '0.75rem' }}>Email Server (SMTP)</h4>
+              <label>SMTP Host</label>
+              <input type="text" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="192.168.205.12" />
+              <label>SMTP Port</label>
+              <input type="number" value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} placeholder="25" />
+              <label>From Email Address</label>
+              <input type="email" value={smtpFrom} onChange={(e) => setSmtpFrom(e.target.value)} placeholder="noreply@cardiaccrusade.org" />
+              <label>SMTP Username (Optional)</label>
+              <input type="text" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} autoComplete="off" />
+              <label>SMTP Password (Optional)</label>
+              <input type="password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} autoComplete="new-password" />
               <button type="submit" className="primary" style={{ width: '100%', marginBottom: '1rem' }}>Save Admin Settings</button>
             </form>
             <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
