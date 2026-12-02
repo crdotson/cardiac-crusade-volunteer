@@ -19,10 +19,12 @@ const Settings: FC = () => {
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [isEditingName, setIsEditingName] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [emailPassword, setEmailPassword] = useState('');
   const [showEmailPassword, setShowEmailPassword] = useState(false);
-  const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
+  const [isUpdatingProfile, setIsUpdatingProfile] = useState(false);
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const [isEditingEmail, setIsEditingEmail] = useState(false);
   const [isEditingPassword, setIsEditingPassword] = useState(false);
@@ -98,34 +100,54 @@ const Settings: FC = () => {
     fetchCredentials();
   }, []);
 
-  const handleChangeEmail = async (e: FormEvent) => {
+  const handleChangeProfile = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
     setMessage('');
     const action = activity.current;
 
     const trimmedEmail = newEmail.trim();
-    if (!trimmedEmail) {
+    const trimmedName = newName.trim();
+    if (isEditingEmail && !trimmedEmail) {
       setError('New email address is required');
       return;
     }
+    if (isEditingName && !trimmedName) {
+      setError('Full name is required');
+      return;
+    }
 
-    setIsUpdatingEmail(true);
+    const emailChanged = isEditingEmail && trimmedEmail.toLowerCase() !== user?.email.toLowerCase();
+    const nameChanged = isEditingName && trimmedName !== (user?.name || '');
+    if (!emailChanged && !nameChanged) {
+      setError('Make a change before saving');
+      return;
+    }
+
+    setIsUpdatingProfile(true);
     try {
-      await axios.post('api/settings/change-email', {
-        newEmail: trimmedEmail,
+      const payload = {
+        ...(emailChanged && { newEmail: trimmedEmail }),
+        ...(nameChanged && { newName: trimmedName }),
         currentPassword: emailPassword,
-      });
-      await checkAuth();
-      showSuccess('Email address updated successfully', action);
+      };
+      const endpoint = emailChanged && nameChanged ? 'change-profile' : emailChanged ? 'change-email' : 'change-name';
+      await axios.post(`api/settings/${endpoint}`, payload);
+      if (!await checkAuth()) {
+        setError('Changes were saved, but your session could not be refreshed. Please sign in again.');
+      } else {
+        showSuccess('Account details updated successfully', action);
+      }
       setNewEmail('');
+      setNewName('');
       setEmailPassword('');
       setShowEmailPassword(false);
       setIsEditingEmail(false);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update email address');
+      setIsEditingName(false);
+    } catch (err: unknown) {
+      setError(axios.isAxiosError(err) ? err.response?.data?.message || 'Failed to update account details' : 'Failed to update account details');
     } finally {
-      setIsUpdatingEmail(false);
+      setIsUpdatingProfile(false);
     }
   };
 
@@ -281,25 +303,36 @@ const Settings: FC = () => {
         <div className="card">
           <h3>Security</h3>
           <div style={{ marginBottom: '1rem' }}>
-            <div style={{ fontSize: '0.9rem', color: 'var(--gray)', marginBottom: '0.75rem', overflowWrap: 'anywhere' }}>
+            <div style={{ fontSize: '0.9rem', color: 'var(--gray)', overflowWrap: 'anywhere' }}>
               Current Email: <strong>{user?.email}</strong>
             </div>
-            {!isEditingEmail && (
-              <button type="button" className="secondary" onClick={() => setIsEditingEmail(true)}>Edit Email</button>
-            )}
-            {isEditingEmail && <form onSubmit={handleChangeEmail}>
-              <label htmlFor="new-email">New Email Address</label>
-              <input
-                id="new-email"
-                name="new-email"
-                type="email"
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-                autoComplete="email"
-                placeholder="Enter new email address"
-                required
-              />
-
+            <div style={{ fontSize: '0.9rem', color: 'var(--gray)', marginBottom: '0.75rem', overflowWrap: 'anywhere' }}>
+              Current Name: <strong>{user?.name || 'Not set'}</strong>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+              {!isEditingEmail && (
+                <button type="button" className="secondary" disabled={isUpdatingProfile} onClick={() => setIsEditingEmail(true)}>Edit Email</button>
+              )}
+              {!isEditingName && (
+                <button type="button" className="secondary" disabled={isUpdatingProfile} onClick={() => {
+                  setNewName(user?.name || '');
+                  setIsEditingName(true);
+                }}>Edit Name</button>
+              )}
+            </div>
+            {(isEditingEmail || isEditingName) && <form onSubmit={handleChangeProfile}>
+              {isEditingEmail && <>
+                <label htmlFor="new-email">New Email Address</label>
+                <input id="new-email" name="new-email" type="email" value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)} autoComplete="email"
+                  placeholder="Enter new email address" required disabled={isUpdatingProfile} />
+              </>}
+              {isEditingName && <>
+                <label htmlFor="new-name">New Full Name</label>
+                <input id="new-name" name="new-name" type="text" value={newName}
+                  onChange={(e) => setNewName(e.target.value)} autoComplete="name"
+                  placeholder="Enter your full name" required disabled={isUpdatingProfile} />
+              </>}
               {user?.hasPassword !== false && (
                 <>
                   <label htmlFor="email-current-password">Current Password</label>
@@ -312,6 +345,7 @@ const Settings: FC = () => {
                       onChange={(e) => setEmailPassword(e.target.value)}
                       autoComplete="current-password"
                       required
+                      disabled={isUpdatingProfile}
                     />
                     <button
                       type="button"
@@ -325,18 +359,19 @@ const Settings: FC = () => {
                   </div>
                 </>
               )}
-
               <button
                 type="submit"
                 className="primary"
-                disabled={isUpdatingEmail}
+                disabled={isUpdatingProfile}
                 style={{ width: '100%', marginBottom: '0.5rem' }}
               >
-                {isUpdatingEmail ? 'Updating Email...' : 'Update Email'}
+                {isUpdatingProfile ? 'Saving...' : isEditingEmail && isEditingName ? 'Save Email and Name' : isEditingEmail ? 'Update Email' : 'Update Name'}
               </button>
-              <button type="button" className="secondary" disabled={isUpdatingEmail} onClick={() => {
+              <button type="button" className="secondary" disabled={isUpdatingProfile} onClick={() => {
                 setIsEditingEmail(false);
+                setIsEditingName(false);
                 setNewEmail('');
+                setNewName('');
                 setEmailPassword('');
                 setShowEmailPassword(false);
                 setError('');

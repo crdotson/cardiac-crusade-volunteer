@@ -4,6 +4,7 @@ import axios from 'axios';
 interface User {
   id: number;
   email: string;
+  name?: string | null;
   role: string;
   hasPassword?: boolean;
 }
