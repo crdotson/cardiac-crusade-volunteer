@@ -17,12 +17,39 @@ A comprehensive web application for coordinating volunteers to map Automated Ext
 - **Audit Logs**: Full history of status changes for every location.
 - **Location Details**: Deep links to `aed.new` for official mapping and confetti-celebration for completed tasks.
 - **Mobile-First Design**: Optimized for field use with touch-friendly map controls.
+- **Feedback**: Users can submit feedback, exchange replies with administrators, and withdraw their own entries. Administrators can approve or reject feedback, track unread activity, and inspect withdrawn submissions. Replies are limited to 20 per user per 10 minutes.
 
 ### Security
 - **Multi-Method Auth**: Supports Passkeys (FIDO2/WebAuthn), Social Login (Google/Facebook), and OTP-secured Email/Password.
 - **Volunteer Signup**: Accounts are created only after a password or verified passkey is provided. If passkey-only setup fails, return to signup to choose a password; a passkey can be added later in Settings.
 - **Signup testing**: See the [signup defect notes](docs/pr-docs/defect-signup-passkey-skip-pr.md) for the flow, automated tests, and manual retesting steps.
 - **Admin Controls**: Manage Google API keys and project settings directly from the UI.
+
+### Feedback
+- Users can submit feedback, exchange replies with administrators, and withdraw their own entries
+  - Feedback withdrawals are retained for administrators and become read-only. 
+- New submissions send an email when SMTP is available; replies and decisions are visible in the feedback page but do not send email notifications.
+- Administrator replies are shown as “Cardiac Crusade Admin,” and administrators can open a submitter's user record from the log. 
+- Existing `Reviewed` entries migrate as read, while `New` entries migrate as unread; both become `User Submitted` because review did not imply approval.
+- Administrators can approve or reject submitted feedback. 
+  - To reconsider a decision, reopen it to return it to `User Submitted` before making a new decision; each action can include an optional thread message.
+  - Reopening a decision in a state-specific view switches the view to **Open** (see below)
+- Expanding the replies marks feedback read for administrators; they can also mark it read or unread using the status controls, and a user reply or withdrawal marks it unread. 
+- User details open in a dialog on the feedback page in view mode, with an explicit Edit action, leaving the thread and draft in place. 
+- Feeback Views and Options
+  - **Show unread only** is enabled by default (Limits records to unread only)
+    - Expanded threads remain visible until closed if opening them marks them read;
+  - **Open + Any Unread** special view that shows unread feedback in every state, including withdrawn feedback.
+    - Admin's default view when opening feedback page to show new and notable updates.
+    - Turning off unread only, shows all open feedback plus unread feedback in other states. 
+  - Status Views
+    - **Open** - shows only Open records
+    - **Approved** - shows only Admin approved records
+    - **Rejected** - shows only Admin rejected records
+    - **Withdrawn** - shows only user withdrawn (deleted) records
+    - NOTE: Use the help icon next to the view controls for an explanation of the current selection.
+- Administrators see highlighted unread entries and a count on the feedback icon. 
+  - The count and admin log refresh every 30 seconds while the page is visible and when it becomes visible again.
 
 ## Local Deployment (Testing)
 

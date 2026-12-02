@@ -10,6 +10,11 @@ export function validateFeedbackMessage(message) {
     err.status = 400;
     throw err;
   }
+  if (message.trim().length > 10000) {
+    const err = new Error('Feedback message must be 10,000 characters or fewer');
+    err.status = 400;
+    throw err;
+  }
   return message.trim();
 }
 
