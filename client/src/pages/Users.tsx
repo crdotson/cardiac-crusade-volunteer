@@ -2,17 +2,8 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import Papa from 'papaparse';
-
-interface User {
-  id: number;
-  email: string;
-  name: string | null;
-  role: string;
-  roll_up_to_id: number | null;
-  roll_up_to_email: string | null;
-  last_login?: string | null;
-  created_at?: string | null;
-}
+import { useLocation } from 'react-router-dom';
+import UserDetailsDialog, { type ManagedUser as User } from '../components/UserDetailsDialog';
 
 const Users: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
@@ -24,15 +15,27 @@ const Users: React.FC = () => {
   const [message, setMessage] = useState('');
   const [importData, setImportData] = useState<any[]>([]);
   const [showPreview, setShowPreview] = useState(false);
-  const [editingUser, setEditingUser] = useState<User | null>(null);
-  const { user: currentUser, checkAuth } = useAuth();
+  const [userDialog, setUserDialog] = useState<{ target: User; edit: boolean } | null>(null);
+  const { user: currentUser } = useAuth();
+  const location = useLocation();
 
-  const fetchUsers = async () => {
+  const openUser = (target: User, edit: boolean) => {
+    setUserDialog({ target, edit });
+  };
+
+  const fetchUsers = async (targetId?: string | null) => {
     try {
-      const res = await axios.get('api/users');
+      const res = await axios.get<User[]>('api/users');
       setUsers(res.data);
+      if (targetId && currentUser?.role === 'Application Administrator') {
+        const target = res.data.find((item: User) => String(item.id) === targetId);
+        if (target) openUser(target, false);
+        else setError('The requested user no longer exists.');
+      }
+      return res.data;
     } catch (err: any) {
       setError('Failed to fetch users');
+      return null;
     }
   };
 
@@ -51,7 +54,7 @@ const Users: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchUsers();
+    fetchUsers(new URLSearchParams(location.search).get('userId'));
   }, []);
 
   const handleCreateUser = async (e: React.FormEvent) => {
@@ -151,59 +154,6 @@ const Users: React.FC = () => {
     }
   };
 
-  const handleUpdateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingUser) return;
-    setError('');
-    setMessage('');
-    try {
-      let roll_up_to_id = editingUser.roll_up_to_id;
-      // Resolve supervisor email to ID if provided
-      if (editingUser.roll_up_to_email && editingUser.roll_up_to_email.trim() !== '') {
-        const emailToFind = editingUser.roll_up_to_email.trim();
-        if (emailToFind === currentUser?.email) {
-          roll_up_to_id = currentUser.id;
-        } else {
-          const supervisor = users.find(u => u.email === emailToFind);
-          if (supervisor) {
-            roll_up_to_id = supervisor.id;
-          } else {
-            setError('Supervisor email not found in your user list');
-            return;
-          }
-        }
-      } else {
-        roll_up_to_id = null;
-      }
-
-      await axios.patch(`api/users/${editingUser.id}`, { 
-        email: editingUser.email, 
-        name: editingUser.name, 
-        role: editingUser.role,
-        roll_up_to_id 
-      });
-      const editedSelf = editingUser.id === currentUser?.id;
-      setMessage('User updated successfully');
-      setEditingUser(null);
-      fetchUsers();
-      if (editedSelf) {
-        await checkAuth();
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update user');
-    }
-  };
-
-  const getEditRoles = () => {
-    if (currentUser?.role === 'Application Administrator') {
-      return ['Application Administrator', 'City Coordinator', 'Volunteer leader', 'Volunteer'];
-    }
-    if (currentUser?.role === 'City Coordinator') {
-      return ['City Coordinator', 'Volunteer leader', 'Volunteer'];
-    }
-    return [];
-  };
-
   const getAvailableRoles = () => {
     if (currentUser?.role === 'Application Administrator') {
       return ['Application Administrator', 'City Coordinator', 'Volunteer leader', 'Volunteer'];
@@ -295,7 +245,7 @@ const Users: React.FC = () => {
                     )}
                   </td>
                   <td style={{ padding: '1rem' }}>
-                    <button className="button secondary small" onClick={() => setEditingUser(u)}>Edit</button>
+                    <button className="button secondary small" onClick={() => openUser(u, true)}>Edit</button>
                   </td>
                 </tr>
               ))}
@@ -339,76 +289,13 @@ const Users: React.FC = () => {
         </div>
       )}
 
-      {editingUser && (
-        <div className="modal-overlay">
-          <div className="card modal-content" style={{ maxWidth: '600px', width: '90%' }}>
-            <button className="close-btn" onClick={() => setEditingUser(null)}>&times;</button>
-            <h2 style={{ color: 'var(--primary-color)' }}>Edit User</h2>
-            <form onSubmit={handleUpdateUser}>
-              <div style={{ marginBottom: '1rem' }}>
-                <label>Email</label>
-                <input 
-                  type="email" 
-                  value={editingUser.email} 
-                  onChange={(e) => setEditingUser({ ...editingUser, email: e.target.value })} 
-                  required 
-                />
-              </div>
-              <div style={{ marginBottom: '1rem' }}>
-                <label>Name</label>
-                <input 
-                  type="text" 
-                  value={editingUser.name || ''} 
-                  onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })} 
-                />
-              </div>
-              <div style={{ marginBottom: '1rem' }}>
-                <label>Role</label>
-                <select 
-                  value={editingUser.role} 
-                  onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}
-                  disabled={currentUser?.role === 'Volunteer leader'}
-                >
-                  {(currentUser?.role === 'Application Administrator' || currentUser?.role === 'City Coordinator') ? (
-                    getEditRoles().map(r => (
-                      <option key={r} value={r}>{r}</option>
-                    ))
-                  ) : (
-                    <option value={editingUser.role}>{editingUser.role}</option>
-                  )}
-                </select>
-              </div>
-              <div style={{ marginBottom: '1.5rem' }}>
-                <label>Rolls Up To (Supervisor)</label>
-                <select 
-                  value={editingUser.roll_up_to_email || ''} 
-                  onChange={(e) => setEditingUser({ ...editingUser, roll_up_to_email: e.target.value })}
-                >
-                  <option value="">None / Unassigned</option>
-                  {(() => {
-                    const supervisors = users.filter(u => u.role !== 'Volunteer' && u.id !== editingUser.id);
-                    if (currentUser && currentUser.role !== 'Volunteer' && currentUser.id !== editingUser.id && !supervisors.find(u => u.email === currentUser.email)) {
-                      supervisors.push({ email: currentUser.email, name: null, role: currentUser.role, id: currentUser.id } as User);
-                    }
-                    if (editingUser.roll_up_to_email && !supervisors.find(u => u.email === editingUser.roll_up_to_email)) {
-                      supervisors.push({ email: editingUser.roll_up_to_email, name: 'Current Supervisor', role: 'Unknown' } as User);
-                    }
-                    return supervisors.map(u => (
-                      <option key={u.email} value={u.email}>
-                        {u.name ? `${u.name} (${u.email})` : u.email} - {u.role}
-                      </option>
-                    ));
-                  })()}
-                </select>
-              </div>
-              <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end' }}>
-                <button type="button" className="secondary" onClick={() => setEditingUser(null)}>Cancel</button>
-                <button type="submit" className="primary">Save Changes</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {userDialog && <UserDetailsDialog
+        target={userDialog.target} users={users} initialEdit={userDialog.edit}
+        refreshUsers={() => fetchUsers()} onClose={() => setUserDialog(null)}
+        onSaveStart={() => { setError(''); setMessage(''); }}
+        onSaved={() => setMessage('User updated successfully')}
+        onRefreshFailed={() => setError('User was saved, but the updated details could not be loaded.')}
+      />}
     </div>
   );
 };
