@@ -243,3 +243,12 @@ When spinning up a new instance of the application for a new region/domain, **al
 3. **Frontend Feedback Page & Navigation**: Added a `?` (`HelpCircle`) icon next to the `⚙️` Settings icon in `Navbar.tsx` linking to `/feedback`. Created `client/src/pages/Feedback.tsx` with a free-form feedback form and a history view (full internal log with email delivery status and review toggle for admins; own submissions for regular users), and wired `/feedback` in `client/src/App.tsx`.
 4. **Admin SMTP Settings**: Added Email Server (SMTP) configuration inputs (`smtp_host`, `smtp_port`, `smtp_from`, `smtp_user`, `smtp_pass`) to the Admin Controls card in `client/src/pages/Settings.tsx`.
 5. **Testing**: Added unit tests in `server/test/feedback-routes.test.js` covering message validation, SMTP config defaults/overrides, email delivery success/failure fallback, role-scoped `GET /api/feedback`, and admin-only `PATCH /api/feedback/:id`.
+
+### Session: Configurable Public Info Page (/info)
+**Changes Made:**
+1. **Backend Route & Settings**: Seeded `info_page_html` (default `''`) in `initDB()` in `server/index.js`, filtered it out of `GET /api/settings` for non-admin users, and added `GET /info` on `mainRouter` (before static/SPA fallback) to serve `info_page_html` from PostgreSQL (or 404 if unconfigured).
+2. **Admin Settings UI**: Added a **Public Info Page (/info)** card in `client/src/pages/Settings.tsx` for Application Administrators with `.html` file upload, raw HTML textarea, preview link (`info`), and Save/Clear actions.
+
+**Difficulties Encountered:**
+- None. Verified with `npm run build` in `client/` and `node --check server/index.js`.
+
