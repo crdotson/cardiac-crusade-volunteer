@@ -2,17 +2,19 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import Settings from './Settings';
+import Navbar from '../components/Navbar';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 
 vi.mock('axios', () => ({
-  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), isAxiosError: (err) => Boolean(err?.response) },
 }));
 vi.mock('../context/AuthContext', () => ({ useAuth: vi.fn() }));
 vi.mock('@simplewebauthn/browser', () => ({ startRegistration: vi.fn() }));
 
-const user = { email: 'person@example.com', role: 'Volunteer', hasPassword: true };
+const user = { email: 'person@example.com', name: 'Jane Doe', role: 'Volunteer', hasPassword: true };
 const settings = {
   google_places_limit: '10',
   default_map_center: '38, -84',
@@ -30,7 +32,78 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+describe('welcome greeting', () => {
+  it('updates the time-based greeting when navigating between tabs', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 0, 1, 11, 59));
+      render(<MemoryRouter initialEntries={['/map']}><Navbar /></MemoryRouter>);
+      expect(screen.getByText('Good Morning, Jane')).toBeTruthy();
+      vi.setSystemTime(new Date(2026, 0, 1, 12, 0));
+      fireEvent.click(screen.getByRole('link', { name: 'List' }));
+      expect(screen.getByText('Good Afternoon, Jane')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('settings view and edit modes', () => {
+  it('prefills the name and saves both edits with one password, retaining drafts on failure', async () => {
+    render(<Settings />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Name' }));
+    expect(screen.getByLabelText('New Full Name').value).toBe('Jane Doe');
+    fireEvent.change(screen.getByLabelText('New Full Name'), { target: { value: 'Jane Smith' } });
+    fireEvent.change(screen.getByLabelText('Current Password'), { target: { value: 'password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Email' }));
+    expect(screen.getAllByLabelText('Current Password')).toHaveLength(1);
+    expect(screen.getByLabelText('Current Password').value).toBe('password');
+    fireEvent.change(screen.getByLabelText('New Email Address'), { target: { value: 'new@example.com' } });
+    axios.post.mockRejectedValueOnce({ response: { data: { message: 'Incorrect current password' } } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Email and Name' }));
+    expect(await screen.findByText('Incorrect current password')).toBeTruthy();
+    expect(screen.getByLabelText('New Full Name').value).toBe('Jane Smith');
+    expect(screen.getByLabelText('New Email Address').value).toBe('new@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Save Email and Name' }));
+    await waitFor(() => expect(screen.queryByLabelText('New Full Name')).toBeNull());
+    expect(axios.post).toHaveBeenLastCalledWith('api/settings/change-profile', {
+      newEmail: 'new@example.com', newName: 'Jane Smith', currentPassword: 'password',
+    });
+  });
+
+  it('keeps an unchanged prefilled name out of an email update and cancels both drafts', async () => {
+    render(<Settings />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Name' }));
+    fireEvent.change(screen.getByLabelText('New Email Address'), { target: { value: 'new@example.com' } });
+    fireEvent.change(screen.getByLabelText('Current Password'), { target: { value: 'password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Email' }));
+    expect(screen.getByLabelText('New Email Address').value).toBe('');
+    expect(screen.getByLabelText('Current Password').value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Name' }));
+    fireEvent.change(screen.getByLabelText('New Email Address'), { target: { value: 'new@example.com' } });
+    fireEvent.change(screen.getByLabelText('Current Password'), { target: { value: 'password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Email and Name' }));
+    await waitFor(() => expect(screen.queryByLabelText('New Full Name')).toBeNull());
+    expect(axios.post).toHaveBeenLastCalledWith('api/settings/change-email', {
+      newEmail: 'new@example.com', currentPassword: 'password',
+    });
+  });
+
+  it('supports saving only a name for passkey-only accounts', async () => {
+    useAuth.mockReturnValue({ user: { ...user, hasPassword: false }, checkAuth: vi.fn().mockResolvedValue(true) });
+    render(<Settings />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Name' }));
+    expect(screen.queryByLabelText('Current Password')).toBeNull();
+    fireEvent.change(screen.getByLabelText('New Full Name'), { target: { value: ' Jane Smith ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Name' }));
+    await waitFor(() => expect(screen.queryByLabelText('New Full Name')).toBeNull());
+    expect(axios.post).toHaveBeenLastCalledWith('api/settings/change-name', {
+      newName: 'Jane Smith', currentPassword: '',
+    });
+  });
+
   it('keeps security forms hidden until requested and resets cancelled fields', async () => {
     render(<Settings />);
     expect(screen.getByText('Role: Volunteer')).toBeTruthy();
