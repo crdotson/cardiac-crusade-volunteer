@@ -28,6 +28,8 @@ const Settings: FC = () => {
   const [smtpPass, setSmtpPass] = useState('');
   const [loginPageContent, setLoginPageContent] = useState('');
   const [isSavingContent, setIsSavingContent] = useState(false);
+  const [infoPageHtml, setInfoPageHtml] = useState('');
+  const [isSavingInfoPage, setIsSavingInfoPage] = useState(false);
   const [credentials, setCredentials] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -46,6 +48,7 @@ const Settings: FC = () => {
       setSmtpUser(res.data.smtp_user || '');
       setSmtpPass(res.data.smtp_pass || '');
       setLoginPageContent(res.data.login_page_content || '');
+      setInfoPageHtml(res.data.info_page_html || '');
     } catch (err) {
       console.error('Failed to fetch settings');
     }
@@ -136,6 +139,7 @@ const Settings: FC = () => {
           smtp_user: smtpUser,
           smtp_pass: smtpPass,
           login_page_content: loginPageContent,
+          info_page_html: infoPageHtml,
         }
       });
       setMessage('Admin settings saved successfully');
@@ -159,6 +163,40 @@ const Settings: FC = () => {
       setError(err.response?.data?.message || 'Failed to save login screen content');
     } finally {
       setIsSavingContent(false);
+    }
+  };
+
+  const handleInfoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setInfoPageHtml(text);
+      setMessage(`Loaded ${file.name} (${(text.length / 1024).toFixed(1)} KB). Click "Save Info Page" to publish.`);
+    } catch (err) {
+      setError('Failed to read HTML file');
+    }
+  };
+
+  const handleSaveInfoPage = async (htmlOverride?: string) => {
+    setError('');
+    setMessage('');
+    setIsSavingInfoPage(true);
+    const valueToSave = htmlOverride !== undefined ? htmlOverride : infoPageHtml;
+    try {
+      await axios.post('api/settings', {
+        settings: {
+          info_page_html: valueToSave,
+        }
+      });
+      if (htmlOverride !== undefined) {
+        setInfoPageHtml(htmlOverride);
+      }
+      setMessage(valueToSave.trim() ? 'Info page saved successfully' : 'Info page cleared');
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Failed to save info page');
+    } finally {
+      setIsSavingInfoPage(false);
     }
   };
 
@@ -452,6 +490,63 @@ const Settings: FC = () => {
                 style={{ padding: '0.5rem 1.25rem', marginBottom: 0 }}
               >
                 {isSavingContent ? 'Saving...' : 'Save Login Content'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isAdmin && (
+          <div className="card" style={{ gridColumn: '1 / -1' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '8px' }}>
+              <h3 style={{ margin: 0 }}>Public Info Page (/info)</h3>
+              <span style={{ fontSize: '0.85rem', color: 'var(--gray)' }}>
+                {infoPageHtml.trim()
+                  ? `Configured (${(infoPageHtml.length / 1024).toFixed(1)} KB)`
+                  : 'Not configured (returns 404)'}
+              </span>
+            </div>
+            <p style={{ fontSize: '0.9rem', color: 'var(--gray)', marginTop: 0, marginBottom: '0.75rem' }}>
+              Upload a standalone HTML file (e.g., <code>cardiac-cats-info.html</code>) or paste raw HTML to serve at the public <code>/info</code> URL for this instance.
+            </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
+              <input
+                type="file"
+                accept=".html,.htm,text/html"
+                onChange={handleInfoFileUpload}
+              />
+              {infoPageHtml.trim() && (
+                <a href="info" target="_blank" rel="noopener noreferrer" style={{ fontSize: '0.9rem' }}>
+                  Preview /info
+                </a>
+              )}
+            </div>
+            <textarea
+              value={infoPageHtml}
+              onChange={(e) => setInfoPageHtml(e.target.value)}
+              placeholder="Paste raw HTML here or upload an .html file above..."
+              rows={6}
+              style={{ width: '100%', fontFamily: 'monospace', fontSize: '0.85rem', padding: '0.5rem', boxSizing: 'border-box' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.75rem' }}>
+              {infoPageHtml.trim() && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => handleSaveInfoPage('')}
+                  disabled={isSavingInfoPage}
+                  style={{ padding: '0.5rem 1.25rem', marginBottom: 0 }}
+                >
+                  Clear Info Page
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary"
+                onClick={() => handleSaveInfoPage()}
+                disabled={isSavingInfoPage}
+                style={{ padding: '0.5rem 1.25rem', marginBottom: 0 }}
+              >
+                {isSavingInfoPage ? 'Saving...' : 'Save Info Page'}
               </button>
             </div>
           </div>

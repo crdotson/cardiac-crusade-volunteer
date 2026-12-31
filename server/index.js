@@ -197,6 +197,7 @@ async function initDB() {
       await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['default_map_center', '38.0406, -84.5037']);
       await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['default_map_radius_miles', '5']);
       await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['login_page_content', '']);
+      await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['info_page_html', '']);
       await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['smtp_host', '192.168.205.12']);
       await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['smtp_port', '25']);
       await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['smtp_from', 'noreply@cardiaccrusade.org']);
@@ -766,7 +767,7 @@ mainRouter.get('/api/settings', authenticateToken, async (req, res) => {
         const settings = {};
         const isAdmin = req.user.role === 'Application Administrator';
         result.rows.forEach(row => {
-            if (!isAdmin && row.key.startsWith('smtp_')) {
+            if (!isAdmin && (row.key.startsWith('smtp_') || row.key === 'info_page_html')) {
                 return;
             }
             settings[row.key] = row.value;
@@ -1901,6 +1902,21 @@ mainRouter.post('/api/admin/backup', authenticateToken, authorizeRoles('Applicat
 
 mainRouter.post('/api/admin/restore', authenticateToken, authorizeRoles('Application Administrator'), (req, res) => {
     res.json({ message: 'Restore initiated. (Stub)' });
+});
+
+// Serve configurable public info page from database
+mainRouter.get('/info', async (req, res) => {
+  try {
+    const result = await pool.query('SELECT value FROM settings WHERE key = $1', ['info_page_html']);
+    const html = result.rows[0]?.value;
+    if (!html || !html.trim()) {
+      return res.status(404).send('Info page has not been configured yet.');
+    }
+    res.type('html').send(html);
+  } catch (err) {
+    console.error('Error serving /info:', err);
+    res.status(500).send('Error loading info page');
+  }
 });
 
 // Serve frontend static files
