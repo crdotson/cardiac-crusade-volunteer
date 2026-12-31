@@ -49,13 +49,13 @@ const Login: FC = () => {
   const handlePasskeyLogin = async () => {
     setError('');
     try {
-      // Trigger discoverable login immediately
-      const optionsRes = await axios.post('api/auth/fido2/login-options', { email: undefined });
+      const passkeyEmail = email.trim().toLowerCase() || undefined;
+      const optionsRes = await axios.post('api/auth/fido2/login-options', { email: passkeyEmail });
       const authResponse = await startAuthentication({
         optionsJSON: optionsRes.data
       });
       const verifyRes = await axios.post('api/auth/fido2/login-verify', {
-        email: undefined,
+        email: passkeyEmail,
         body: authResponse,
       });
 
@@ -78,10 +78,10 @@ const Login: FC = () => {
         {error && <div className="error-message">{error}</div>}
 
         <form onSubmit={handleSubmit}>
-          <label>Email</label>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          <label>Password</label>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          <label htmlFor="login-email">Email</label>
+          <input id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <label htmlFor="login-password">Password</label>
+          <input id="login-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
           <button type="submit" className="primary" style={{ width: '100%', marginBottom: '1.5rem' }}>Login with Password</button>
         </form>
 
@@ -108,9 +108,12 @@ const Login: FC = () => {
         >
           <span>Use a Passkey / FaceID</span>
         </button>
+        <p style={{ textAlign: 'center', color: 'var(--gray)', fontSize: '0.85rem' }}>
+          Leave email blank for a discoverable passkey, or enter your email to use a passkey for that account.
+        </p>
 
         <div style={{ textAlign: 'center', marginTop: '1.5rem' }}>
-          <Link to="/forgot-password" style={{ color: 'var(--primary-color)', fontWeight: 600 }}>Forgot Password?</Link>
+          <Link to="/forgot-password" style={{ color: 'var(--primary-color)', fontWeight: 600 }}>Forgot Password or Passkey?</Link>
         </div>
 
         <div style={{ textAlign: 'center', marginTop: '1.25rem', paddingTop: '1.25rem', borderTop: '1px solid var(--light-gray)' }}>

@@ -7,6 +7,12 @@ import { generateAuthenticationOptions, verifyAuthenticationResponse } from '@si
 export function createAccountRouter({ pool, jwtSecret, authenticateToken, currentChallenges = new Map(), rpId, origin }) {
     const router = express.Router();
 
+    const notifyAccountChange = (args) => {
+        sendAccountChangeNotification({ pool, ...args }).catch(err => {
+            console.error('Failed to send account change notifications:', err);
+        });
+    };
+
     router.post('/api/settings/change-email', authenticateToken, async (req, res) => {
         const { newEmail, currentPassword } = req.body;
         try {
@@ -26,6 +32,14 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken, curren
             res.cookie('token', token, {
                 httpOnly: true,
                 secure: process.env.NODE_ENV === 'production',
+            });
+
+            notifyAccountChange({
+                user,
+                changeType: 'email',
+                oldEmail: req.user.email,
+                newEmail: user.email,
+                newName: user.name,
             });
 
             res.json({ success: true, user });
@@ -50,6 +64,13 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken, curren
                 newName,
                 currentPassword,
                 requirePassword: true,
+            });
+
+            notifyAccountChange({
+                user,
+                changeType: 'name',
+                oldEmail: req.user.email,
+                newName: user.name,
             });
 
             res.json({ success: true, user });
@@ -86,6 +107,14 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken, curren
                 httpOnly: true,
                 secure: process.env.NODE_ENV === 'production',
             });
+            notifyAccountChange({
+                user,
+                changeType: 'both',
+                oldEmail: req.user.email,
+                newEmail: user.email,
+                newName: user.name,
+            });
+
             res.json({ success: true, user });
         } catch (err) {
             if (client) {
@@ -221,15 +250,19 @@ export function createAccountRouter({ pool, jwtSecret, authenticateToken, curren
                     }
 
                     // Update credential sign count
-                    const updatedCredentials = credentials.map(c =>
-                        c.credentialID === webauthnResponse.id
-                            ? { ...c, counter: verification.authenticationInfo.newCounter }
-                            : c
+                    const updated = await pool.query(
+                        `UPDATE users SET fido2_credentials = (
+                            SELECT jsonb_agg(CASE WHEN credential->>'credentialID' = $2
+                                THEN jsonb_set(credential, '{counter}', to_jsonb($3::bigint)) ELSE credential END)
+                            FROM jsonb_array_elements(fido2_credentials) credential
+                         ) WHERE id = $1
+                           AND fido2_credentials @> jsonb_build_array(jsonb_build_object('credentialID', $2::text))
+                         RETURNING id`,
+                        [req.user.id, webauthnResponse.id, verification.authenticationInfo.newCounter]
                     );
-                    await pool.query(
-                        `UPDATE users SET fido2_credentials = $1 WHERE id = $2`,
-                        [JSON.stringify(updatedCredentials), req.user.id]
-                    );
+                    if (!updated.rows.length) {
+                        return res.status(409).json({ message: 'Passkey no longer available' });
+                    }
 
                     // Clear challenge
                     currentChallenges.delete(challengeKey);

@@ -28,6 +28,7 @@ const Settings: FC = () => {
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const [isEditingEmail, setIsEditingEmail] = useState(false);
   const [isEditingPassword, setIsEditingPassword] = useState(false);
+  const [isRemovingPassword, setIsRemovingPassword] = useState(false);
   const [isEditingAdmin, setIsEditingAdmin] = useState(false);
   const [isSavingAdmin, setIsSavingAdmin] = useState(false);
   const [googleApiKey, setGoogleApiKey] = useState('');
@@ -204,7 +205,7 @@ const Settings: FC = () => {
     setMessage('');
     const action = activity.current;
 
-    const validation = validatePasswordChange(currentPassword, newPassword, confirmPassword);
+    const validation = validatePasswordChange(currentPassword, newPassword, confirmPassword, Boolean(user?.hasPassword));
     if (!validation.isValid) {
       setError(validation.error || 'Invalid password input');
       return;
@@ -213,7 +214,11 @@ const Settings: FC = () => {
     setIsUpdatingPassword(true);
     try {
       await axios.post('api/settings/change-password', { currentPassword, newPassword });
-      showSuccess('Password updated successfully', action);
+      if (!await checkAuth()) {
+        setError('Password was saved, but your session could not be refreshed. Please sign in again.');
+      } else {
+        showSuccess(user?.hasPassword ? 'Password updated successfully' : 'Password added successfully', action);
+      }
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -223,6 +228,28 @@ const Settings: FC = () => {
       setIsEditingPassword(false);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to update password');
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
+  const handleRemovePassword = async () => {
+    setError('');
+    setMessage('');
+    const action = activity.current;
+    setIsUpdatingPassword(true);
+    try {
+      const options = await axios.post('api/auth/fido2/remove-password-options');
+      const response = await startAuthentication({ optionsJSON: options.data });
+      await axios.post('api/settings/remove-password', { webauthnResponse: response });
+      setIsRemovingPassword(false);
+      if (!await checkAuth()) {
+        setError('Password was removed, but your session could not be refreshed. Please sign in again.');
+      } else {
+        showSuccess('Password removed successfully', action);
+      }
+    } catch (err: unknown) {
+      setError(axios.isAxiosError(err) ? err.response?.data?.message || 'Failed to remove password' : 'Passkey verification failed or was cancelled');
     } finally {
       setIsUpdatingPassword(false);
     }
@@ -323,12 +350,11 @@ const Settings: FC = () => {
     if (!passkeyName) return;
 
     try {
-      const optionsRes = await axios.post('api/auth/fido2/register-options', { email: user?.email });
+      const optionsRes = await axios.post('api/auth/fido2/register-options');
       const regResponse = await startRegistration({
         optionsJSON: optionsRes.data
       });
       const verifyRes = await axios.post('api/auth/fido2/register-verify', {
-        email: user?.email,
         body: regResponse,
         deviceName: passkeyName,
       });
@@ -471,12 +497,13 @@ const Settings: FC = () => {
             </form>}
           </div>
           <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
-          {user?.hasPassword && (
+          {user && (
             <>
               {!isEditingPassword && (
-                <button type="button" className="secondary" onClick={() => setIsEditingPassword(true)}>Change Password</button>
+                <button type="button" className="secondary" onClick={() => setIsEditingPassword(true)}>{user.hasPassword ? 'Change Password' : 'Add Password'}</button>
               )}
               {isEditingPassword && <form onSubmit={handleChangePassword}>
+            {user.hasPassword && <>
             <label htmlFor="current-password">Current Password</label>
             <div className="password-input-wrapper">
               <input
@@ -498,6 +525,7 @@ const Settings: FC = () => {
                 {showCurrentPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
+            </>}
 
             <label htmlFor="new-password">New Password</label>
             <div className="password-input-wrapper">
@@ -545,7 +573,7 @@ const Settings: FC = () => {
               </button>
             </div>
 
-            <button type="submit" className="primary" disabled={isUpdatingPassword} style={{ width: '100%', marginBottom: '1rem' }}>{isUpdatingPassword ? 'Updating Password...' : 'Update Password'}</button>
+            <button type="submit" className="primary" disabled={isUpdatingPassword} style={{ width: '100%', marginBottom: '1rem' }}>{isUpdatingPassword ? 'Saving Password...' : user.hasPassword ? 'Update Password' : 'Add Password'}</button>
             <button type="button" className="secondary" disabled={isUpdatingPassword} onClick={() => {
               setIsEditingPassword(false);
               setCurrentPassword('');
@@ -557,6 +585,17 @@ const Settings: FC = () => {
               setError('');
             }}>Cancel</button>
             </form>}
+            {user.hasPassword && credentials.length > 0 && !isEditingPassword && (
+              isRemovingPassword ? (
+                <div>
+                  <p>Remove your password? You must verify a passkey to continue.</p>
+                  <button type="button" className="secondary" disabled={isUpdatingPassword} onClick={handleRemovePassword}>Verify Passkey and Remove Password</button>
+                  <button type="button" className="secondary" disabled={isUpdatingPassword} onClick={() => setIsRemovingPassword(false)}>Cancel</button>
+                </div>
+              ) : (
+                <button type="button" className="secondary" onClick={() => setIsRemovingPassword(true)}>Remove Password</button>
+              )
+            )}
             </>
           )}
           <hr style={{ margin: '1rem 0', borderColor: 'var(--light-gray)' }} />
