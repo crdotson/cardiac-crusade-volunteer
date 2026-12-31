@@ -25,7 +25,7 @@ export function normalizeAndValidateName(name) {
     return name.trim();
 }
 
-export async function updateUserEmail({ pool, userId, newEmail, currentPassword, requirePassword = true }) {
+export async function updateUserEmail({ pool, userId, newEmail, currentPassword, requirePassword = true, skipPasswordCheck = false }) {
     const normalizedNewEmail = normalizeAndValidateEmail(newEmail);
 
     const userRes = await pool.query(
@@ -40,7 +40,8 @@ export async function updateUserEmail({ pool, userId, newEmail, currentPassword,
 
     const user = userRes.rows[0];
 
-    if (requirePassword && user.password_hash) {
+    // Skip password check if explicitly bypassed (e.g., after passkey verification)
+    if (!skipPasswordCheck && requirePassword && user.password_hash) {
         if (!currentPassword || typeof currentPassword !== 'string') {
             const err = new Error('Current password is required');
             err.status = 401;
@@ -91,7 +92,7 @@ export async function updateUserEmail({ pool, userId, newEmail, currentPassword,
     };
 }
 
-export async function updateUserName({ pool, userId, newName, currentPassword, requirePassword = true }) {
+export async function updateUserName({ pool, userId, newName, currentPassword, requirePassword = true, skipPasswordCheck = false }) {
     const normalizedNewName = normalizeAndValidateName(newName);
 
     const userRes = await pool.query(
@@ -106,7 +107,8 @@ export async function updateUserName({ pool, userId, newName, currentPassword, r
 
     const user = userRes.rows[0];
 
-    if (requirePassword && user.password_hash) {
+    // Skip password check if explicitly bypassed (e.g., after passkey verification)
+    if (!skipPasswordCheck && requirePassword && user.password_hash) {
         if (!currentPassword || typeof currentPassword !== 'string') {
             const err = new Error('Current password is required');
             err.status = 401;
