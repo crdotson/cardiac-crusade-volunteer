@@ -56,8 +56,14 @@ The recommended way to deploy the application locally for testing after making c
 ### Administrative Configuration
 After logging in for the first time:
 1. Navigate to the **Settings** page.
-2. In the **Admin Controls** section, provide your **Google Places API Key**.
-3. Set your **Default Origin City** (e.g., "Lexington, KY") to bias address autocomplete and searches.
+2. Select **Edit Admin Settings**, provide your **Google Places API Key**, and set the **Default Map Center** as latitude and longitude (e.g., `38.0406, -84.5037`).
+3. Select **Save Admin Settings**, or **Cancel** to discard changes. Login screen content is edited and saved separately in its own section. **Cancel Login Content** restores the last saved content; uploaded images remain stored even if they are removed from the draft.
+
+Email and password changes have separate edit actions under Security; passkeys can be registered or deleted there. On narrower screens, Security appears above Admin Controls.
+
+## Testing
+### Setings Page
+To run the settings interaction tests, use `npm run test:settings --prefix client`.
 
 ## Troubleshooting
 - **Logs**: View application logs using `docker compose logs -f`.

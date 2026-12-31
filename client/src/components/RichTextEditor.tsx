@@ -26,20 +26,31 @@ import {
 interface RichTextEditorProps {
   value: string;
   onChange: (value: string) => void;
+  activeTab: 'edit' | 'preview';
+  onActiveTabChange: (tab: 'edit' | 'preview') => void;
+  isUploading: boolean;
+  onUploadingChange: (uploading: boolean) => void;
   placeholder?: string;
 }
 
 export const RichTextEditor: FC<RichTextEditorProps> = ({
   value,
   onChange,
+  activeTab,
+  onActiveTabChange,
+  isUploading,
+  onUploadingChange,
   placeholder = 'Add rich text, links, instructions, and pictures here...'
 }) => {
-  const [activeTab, setActiveTab] = useState<'edit' | 'preview'>('edit');
-  const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [selectedImgElement, setSelectedImgElement] = useState<HTMLImageElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSelectedImgElement(null);
+    setUploadError('');
+  }, [activeTab]);
 
   // Synchronize external value into editor without resetting active cursor
   useEffect(() => {
@@ -102,7 +113,7 @@ export const RichTextEditor: FC<RichTextEditorProps> = ({
       return;
     }
 
-    setIsUploading(true);
+    onUploadingChange(true);
     setUploadError('');
 
     try {
@@ -131,12 +142,16 @@ export const RichTextEditor: FC<RichTextEditorProps> = ({
           console.error('Image upload error:', err);
           setUploadError(err.response?.data?.error || 'Failed to upload image. Please try again.');
         } finally {
-          setIsUploading(false);
+          onUploadingChange(false);
         }
+      };
+      reader.onerror = () => {
+        onUploadingChange(false);
+        setUploadError('Failed to read image file.');
       };
       reader.readAsDataURL(file);
     } catch (err) {
-      setIsUploading(false);
+      onUploadingChange(false);
       setUploadError('Failed to read image file.');
     }
   };
@@ -171,7 +186,8 @@ export const RichTextEditor: FC<RichTextEditorProps> = ({
           <button
             type="button"
             className={activeTab === 'edit' ? 'primary' : 'secondary'}
-            onClick={() => setActiveTab('edit')}
+            onClick={() => onActiveTabChange('edit')}
+            disabled={isUploading}
             style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
           >
             <Edit3 size={14} />
@@ -180,7 +196,8 @@ export const RichTextEditor: FC<RichTextEditorProps> = ({
           <button
             type="button"
             className={activeTab === 'preview' ? 'primary' : 'secondary'}
-            onClick={() => setActiveTab('preview')}
+            onClick={() => onActiveTabChange('preview')}
+            disabled={isUploading}
             style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
           >
             <Eye size={14} />
